@@ -144,8 +144,10 @@ final class BMDCamera: NSObject, ObservableObject {
         selectedWriteMode = type == .withResponse ? "Write with response" : "Write without response"
         writeCount += 1
         lastWriteStatus = "Sent focus \(String(format: "%.3f", v)); awaiting BLE acknowledgement/state update"
+        let packet = BMDProtocol.focusPacket(v)
         appendDiagnostic("TX focus=\(String(format: "%.3f", v)) (\(selectedWriteMode))")
-        p.writeValue(BMDProtocol.focusPacket(v), for: c, type: type)
+        appendDiagnostic("TX packet [\(BMDProtocol.hex(packet))]")
+        p.writeValue(packet, for: c, type: type)
         if type == .withoutResponse {
             // CoreBluetooth provides no per-packet acknowledgement for this mode.
             lastWriteStatus = "Sent without response; physical lens movement is unconfirmed"
@@ -262,6 +264,12 @@ extension BMDCamera: CBPeripheralDelegate {
         let updates = BMDProtocol.parse(data)
         let hex = data.map { String(format: "%02X", $0) }.joined(separator: " ")
         appendDiagnostic("RX [\(hex)] (\(updates.count) parsed update(s))")
+        for description in BMDProtocol.diagnosticDescriptions(in: data) {
+            appendDiagnostic(description)
+        }
+        if updates.isEmpty {
+            appendDiagnostic("RX could not be structurally decoded; raw bytes retained above")
+        }
         if let focus = BMDProtocol.focusValue(in: data) {
             reportedFocus = focus
             focusUpdateCount += 1

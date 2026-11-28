@@ -198,6 +198,7 @@ struct CameraSheet: View {
                         LabeledContent("Focus updates", value: "\(camera.focusUpdateCount)")
                         LabeledContent("Camera focus", value: camera.reportedFocus.map { String(format: "%.3f", $0) } ?? "Not reported")
                         LabeledContent("Reported zoom", value: camera.reportedZoomMM.map { "\($0) mm" } ?? "Not reported")
+                        LabeledContent("Last notification", value: camera.lastNotificationAt.map { DateFormatter.localizedString(from: $0, dateStyle: .none, timeStyle: .medium) } ?? "None")
                         Text("Firmware version is not exposed by this Bluetooth service. The app uses the characteristic capabilities reported by the camera and does not guess firmware-specific command formats.")
                             .font(.footnote).foregroundStyle(.secondary)
                         Button("Disconnect", role: .destructive) { camera.disconnect() }
