@@ -1,0 +1,39 @@
+name: BMPCCAutofocus
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    # Xcode > Signing: pick your team after generating, or set it here.
+    DEVELOPMENT_TEAM: ""
+targets:
+  BMPCCAutofocus:
+    type: application
+    platform: iOS
+    sources: [BMPCCAutofocus]
+    info:
+      path: BMPCCAutofocus/Info.plist
+      properties:
+        CFBundleDisplayName: BMPCC AF
+        NSBluetoothAlwaysUsageDescription: Connects to your Blackmagic camera to control lens focus.
+        NSCameraUsageDescription: Uses the camera and LiDAR scanner to measure the distance to your subject.
+        UILaunchScreen: {}
+        UIRequiredDeviceCapabilities: [arkit]
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationLandscapeRight
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationPortrait
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.bmpccaf
+  BMPCCAutofocusTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [BMPCCAutofocusTests]
+    dependencies:
+      - target: BMPCCAutofocus
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
