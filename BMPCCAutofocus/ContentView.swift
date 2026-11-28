@@ -50,6 +50,7 @@ struct ContentView: View {
     @ObservedObject var controller: FocusController
     @State private var showCamera = false
     @State private var showCalibration = false
+    @State private var showWizard = false
 
     var body: some View {
         ZStack {
@@ -60,16 +61,25 @@ struct ContentView: View {
             VStack {
                 TopBar(controller: controller, camera: controller.camera, tracker: controller.tracker)
                 Spacer()
-                BottomBar(controller: controller,
-                          tracker: controller.tracker,
-                          showCamera: $showCamera,
-                          showCalibration: $showCalibration)
+                if showWizard {
+                    CalibrationWizard(controller: controller,
+                                      camera: controller.camera,
+                                      tracker: controller.tracker,
+                                      onClose: { showWizard = false })
+                } else {
+                    BottomBar(controller: controller,
+                              tracker: controller.tracker,
+                              showCamera: $showCamera,
+                              showCalibration: $showCalibration,
+                              showWizard: $showWizard)
+                }
             }
             .padding()
         }
         .sheet(isPresented: $showCamera) { CameraSheet(camera: controller.camera) }
         .sheet(isPresented: $showCalibration) {
-            CalibrationSheet(controller: controller, camera: controller.camera, tracker: controller.tracker)
+            CalibrationSheet(controller: controller, camera: controller.camera, tracker: controller.tracker,
+                             onGuide: { showCalibration = false; showWizard = true })
         }
     }
 }
@@ -145,6 +155,7 @@ struct BottomBar: View {
     @ObservedObject var tracker: DepthTracker
     @Binding var showCamera: Bool
     @Binding var showCalibration: Bool
+    @Binding var showWizard: Bool
 
     var body: some View {
         VStack(spacing: 10) {
@@ -154,8 +165,11 @@ struct BottomBar: View {
             }
             .pickerStyle(.segmented)
             if !controller.focusMap.isUsable {
-                Text("Add at least 2 calibration points to enable autofocus")
-                    .font(.footnote).foregroundStyle(.orange)
+                Button { showWizard = true } label: {
+                    Text("Add at least 2 \(tracker.subject.title.lowercased()) calibration points to enable autofocus. Tap for guided calibration.")
+                        .font(.footnote).foregroundStyle(.orange)
+                        .multilineTextAlignment(.center)
+                }
             }
             HStack(spacing: 10) {
                 Button { showCamera = true } label: { Label("Camera", systemImage: "camera") }
@@ -225,6 +239,7 @@ struct CalibrationSheet: View {
     @ObservedObject var controller: FocusController
     @ObservedObject var camera: BMDCamera
     @ObservedObject var tracker: DepthTracker
+    var onGuide: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var focus: Double = 0.5
     @State private var showNewSetup = false
@@ -234,6 +249,14 @@ struct CalibrationSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Button { onGuide() } label: {
+                        Label("Start guided calibration", systemImage: "list.number")
+                    }
+                } footer: {
+                    Text("Walks you through it one step at a time.")
+                }
+
                 Section("Lens setup") {
                     Picker("Active", selection: Binding(get: { controller.library.activeID },
                                                         set: { controller.selectProfile($0) })) {
@@ -257,6 +280,10 @@ struct CalibrationSheet: View {
                 }
 
                 Section {
+                    Text("Calibrating: \(controller.activeProfile.name), \(tracker.subject.title) tracking")
+                        .font(.headline)
+                    Text("These marks are only used for \(tracker.subject.title) tracking. Each mode keeps its own set.")
+                        .font(.footnote)
                     Text("Put a subject at a known distance, drag the slider until it is sharp on the camera's monitor, then tap Mark sharp. Repeat from near to far (for example 0.6, 1, 2, 3.5 and 5 m).")
                         .font(.footnote)
                 }
@@ -284,7 +311,7 @@ struct CalibrationSheet: View {
                     .disabled(controller.distance == nil)
                 }
 
-                Section("Calibration points") {
+                Section("Calibration points: \(tracker.subject.title)") {
                     ForEach(controller.focusMap.points) { p in
                         HStack {
                             Text(String(format: "%.2f m", p.distance))

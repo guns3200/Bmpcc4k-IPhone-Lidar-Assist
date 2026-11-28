@@ -12,7 +12,7 @@ final class FocusController: ObservableObject {
         didSet { if autofocusOn { snapOnNextUpdate = true } }
     }
     @Published private(set) var library: ProfileLibrary
-    var focusMap: FocusMap { library.active.map }
+    var focusMap: FocusMap { library.active.map(for: tracker.subject.rawValue) }
     var activeProfile: FocusProfile { library.active }
 
     /// Switch profiles by the focal length the camera reports (zoom lenses).
@@ -50,6 +50,19 @@ final class FocusController: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] mm in self?.zoomChanged(mm) }
             .store(in: &cancellables)
+        tracker.$subject
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.subjectChanged() }
+            .store(in: &cancellables)
+    }
+
+    /// A different tracking mode has its own calibration, so stop and start fresh.
+    private func subjectChanged() {
+        autofocusOn = false
+        filteredInverse = nil
+        distance = nil
+        objectWillChange.send()
     }
 
     private func zoomChanged(_ mm: Int?) {
@@ -107,17 +120,17 @@ final class FocusController: ObservableObject {
     /// Records "the lens is sharp on the subject right now".
     func markSharp(focus: Double) {
         guard let d = distance else { return }
-        library.updateActive { $0.add(distance: d, focus: focus) }
+        library.updateActive(subject: tracker.subject.rawValue) { $0.add(distance: d, focus: focus) }
         ProfileStore.save(library)
     }
 
     func removePoint(_ id: UUID) {
-        library.updateActive { $0.remove(id: id) }
+        library.updateActive(subject: tracker.subject.rawValue) { $0.remove(id: id) }
         ProfileStore.save(library)
     }
 
     func resetCalibration() {
-        library.updateActive { $0.removeAll() }
+        library.updateActive(subject: tracker.subject.rawValue) { $0.removeAll() }
         ProfileStore.save(library)
         autofocusOn = false
     }

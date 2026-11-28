@@ -56,7 +56,25 @@ struct FocusProfile: Codable, Equatable, Identifiable {
     var id = UUID()
     var name: String
     var focalLengthMM: Int?      // used for automatic switching, nil = manual selection only
-    var map = FocusMap()
+    var map = FocusMap()                       // calibration for Face (the original single map)
+    var otherMaps: [String: FocusMap]? = nil   // calibration for Body / Animal / Object
+
+    /// Each tracking mode measures distance differently, so each keeps its own marks.
+    func map(for subject: String) -> FocusMap {
+        subject == "face" ? map : (otherMaps?[subject] ?? FocusMap())
+    }
+
+    mutating func update(subject: String, _ change: (inout FocusMap) -> Void) {
+        if subject == "face" {
+            change(&map)
+        } else {
+            var m = otherMaps?[subject] ?? FocusMap()
+            change(&m)
+            var all = otherMaps ?? [:]
+            all[subject] = m
+            otherMaps = all
+        }
+    }
 }
 
 struct ProfileLibrary: Codable, Equatable {
@@ -71,9 +89,9 @@ struct ProfileLibrary: Codable, Equatable {
 
     var active: FocusProfile { profiles.first { $0.id == activeID } ?? profiles[0] }
 
-    mutating func updateActive(_ change: (inout FocusMap) -> Void) {
+    mutating func updateActive(subject: String = "face", _ change: (inout FocusMap) -> Void) {
         guard let i = profiles.firstIndex(where: { $0.id == activeID }) else { return }
-        change(&profiles[i].map)
+        profiles[i].update(subject: subject, change)
     }
 
     mutating func add(name: String, focalLengthMM: Int?) {

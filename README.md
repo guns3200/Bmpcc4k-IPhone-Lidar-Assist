@@ -21,6 +21,19 @@ LiDAR depth ─▶ subject tracking (tap to lock) ─▶ distance
   twitch), and phone-to-sensor offset.
 - `BMDCamera.swift` / `BMDProtocol.swift`: Bluetooth link and Blackmagic Camera Control packets.
 
+## Guided calibration
+
+On the main screen, tap the orange "calibration points" message, or open Calibrate and tap **Start
+guided calibration**. A panel appears over the bottom of the picture and walks you through:
+
+1. **Check your setup:** camera connected, which mode you are following, lens setup (it warns if the
+   camera's zoom reading doesn't match the active setup) and any marks already saved.
+2. **Test the lens:** drag the focus slider and confirm the lens really moves.
+3. **Mark sharp at 0.6, 1, 2 and 3.5 m:** the app shows what the phone measures against your tape
+   measure, with fine focus buttons. On phones without LiDAR, a button can correct the assumed
+   size so the reading matches before your first mark. Skip any distance you have no room for.
+4. **Done:** shows your marks and turns on autofocus.
+
 ## Tracking modes
 
 Pick what to follow with the Face / Body / Animal / Object switch above the buttons.
@@ -32,6 +45,10 @@ Pick what to follow with the Face / Body / Animal / Object switch above the butt
   detected, use Object for those).
 - **Object:** tap the thing you want to follow. It tracks it as it moves. Distance comes from how
   big it looks, so calibrate with the same object, and the object must keep roughly the same shape.
+
+Calibration marks are kept separately for each lens setup **and** each tracking mode, so marking in
+Body never touches your Face marks. The Calibrate screen says which mode you are marking, and
+switching mode turns autofocus off until you have marks for that mode.
 
 Each mode keeps its own assumed width (Calibrate, Size-based distance), which only matters on
 phones without LiDAR. Set it before you mark sharp.

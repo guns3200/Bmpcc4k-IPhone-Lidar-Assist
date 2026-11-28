@@ -86,3 +86,27 @@ final class ProfileTests: XCTestCase {
         XCTAssertEqual(lib.profiles[0].map.points.count, 1)
     }
 }
+
+final class SubjectCalibrationTests: XCTestCase {
+    func testEachSubjectKeepsItsOwnMarks() {
+        var lib = ProfileLibrary()
+        lib.updateActive(subject: "face") { $0.add(distance: 1, focus: 0.3) }
+        lib.updateActive(subject: "body") { $0.add(distance: 2, focus: 0.6) }
+        lib.updateActive(subject: "body") { $0.add(distance: 3, focus: 0.7) }
+        XCTAssertEqual(lib.active.map(for: "face").points.count, 1)
+        XCTAssertEqual(lib.active.map(for: "body").points.count, 2)
+        XCTAssertTrue(lib.active.map(for: "animal").points.isEmpty)
+        XCTAssertTrue(lib.active.map(for: "object").points.isEmpty)
+    }
+
+    func testOldSavedProfilesStillLoad() throws {
+        // A profile saved before per-subject maps existed has no "otherMaps" key.
+        let id = UUID().uuidString
+        let json = """
+        {"profiles":[{"id":"\(id)","name":"Old","map":{"points":[]}}],"activeID":"\(id)"}
+        """
+        let lib = try JSONDecoder().decode(ProfileLibrary.self, from: Data(json.utf8))
+        XCTAssertEqual(lib.profiles.count, 1)
+        XCTAssertTrue(lib.active.map(for: "body").points.isEmpty)
+    }
+}
