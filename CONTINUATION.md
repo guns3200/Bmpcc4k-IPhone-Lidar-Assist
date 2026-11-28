@@ -1,0 +1,138 @@
+# Continuation note
+
+State at the end of this session. Read this before changing anything.
+
+## The one thing that matters most
+
+**None of the Swift written this session has been compiled.** There is no Swift compiler in the
+environment this was written in. The first real compile is your GitHub Actions build. Expect to fix a
+few compile errors (typos, a missing label, an API detail) before it passes. Bracket balance was
+checked in every file and every Swift test input was re-run through a Python mirror, but that is not
+a compile.
+
+**Exact next action:** push this folder to the repo, let the GitHub build run, and paste the first
+error list back. Fix those, then run the "Run unit tests" workflow and then do the physical tests below.
+
+## What changed
+
+New files
+- `BMPCCAutofocus/FocusEngine.swift`: `FocusEngine` (outlier gate, adaptive smoothing, velocity,
+  conservative prediction, motion trend), `FocusDriver` (dead zone, rate limit, 0...1 clamp, NaN safe),
+  `StabilityMonitor` (calibration steadiness gate), `EstimateFormat` (rounded "about" distances).
+- `BMPCCAutofocus/CalibrationPlan.swift`: per-mode near/middle/far distances and their storage.
+- `tools/simulation/`: the Python reference model, scenario simulator and mirror tests.
+- `docs/SIMULATION_OUTPUT.txt`: output of those scripts.
+
+Changed files
+- `FocusMap.swift`: monotone cubic (PCHIP) curve, limited extrapolation (25 %) then hold,
+  `outsideFraction`, `slope`, display-only `confirmedDistance`; `FocusPoint` gained optional
+  `confirmed` and `quality` (old saved marks decode unchanged); `ProfileStore` takes a one-time
+  verbatim backup (`profiles.v1.backup-before-engine`) and parks unreadable data
+  (`profiles.v1.undecodable`) instead of overwriting it.
+- `FocusController.swift`: one pipeline (engine -> map -> driver). The previous filter is kept as
+  "classic" behind `settings.useNewEngine`. New keys: `settings.predictiveFocus` (true),
+  `settings.useNewEngine` (true), `settings.useCameraMotion` (false). `markSharp` is steadiness-gated
+  in the wizard and records the steady value plus the tape distance.
+- `DepthTracker.swift`: `FocusReading` (distance + confidence + ego speed), per-detector confidence,
+  face -> body continuity, object-box drift guard, ARKit forward-speed estimate.
+- `CalibrationWizard.swift`: per-mode editable distances, requested distance and step shown, Confirm
+  gated by steadiness with a reason when refused, retry/redo of a single mark, estimate wording.
+- `ContentView.swift`: swipe up on the top or bottom panel hides both; a "Controls" pill and a small
+  status capsule remain; estimate text with reliability and motion trend; engine settings section.
+- `BMPCCAutofocusTests.swift`: about 40 new tests. `README.md`: updated.
+
+Not touched: `BMDCamera.swift`, `BMDProtocol.swift`, every existing UserDefaults key
+(`settings.smoothing`, `settings.maxSpeed`, `settings.offsetCm`, `settings.deadZone`, `profiles.v1`,
+`settings.width.*`, `settings.subject`, ...). Your saved 0.15 s / 0.20 per s / 20 cm are read, never
+replaced. The 20 cm offset is applied exactly as before.
+
+## What was tested, and what each kind of test can and cannot say
+
+1. **Simulation (Python, `tools/simulation`).** 15 scenarios (stationary near/mid/far, slow, walking
+   in and out, fast approach, accel/decel, sudden stop, reversal, noisy, occlusion, dropped frames,
+   irregular timestamps) x 9 mismatch cases. Against a replica of the controller you were running,
+   at your settings: RMS error 0.77x, max error 0.88x, latency 0.69x, recovery 0.48x, in-tolerance
+   80 % vs 62 %, wobble excess 0.16x. **This is a model of my assumptions** (noise level, outlier
+   rate, 0.12 s camera delay, 0.10 s lens lag), not your camera.
+2. **Python mirror of the Swift unit tests** (`mirror_tests.py`, 27 checks, all pass). It proves the
+   logic the Swift tests assert is true. It does not prove the Swift compiles or behaves the same.
+3. **Swift unit tests**: written, **never run**.
+4. **Physical testing**: none yet.
+
+## Findings you should know
+
+- **The adapt 0/1/2/3 identical results were a bug in my script**, not a result: a string replace
+  matched nothing, so the adaptive term was never inserted. Fixed; the new tests assert that the
+  smoothing time constant really changes (still ~0.50 s, moving ~0.25 s, never below your 0.15 s).
+- **The 0.20 per s max focus speed caps accuracy more than the filter does.** With perfect distance
+  and the same cap, fast or close motion still has RMS error about 0.033. If fast moves look late,
+  try 0.4 before blaming tracking. The saved value was not changed.
+- Weak spots in simulation: at 3x the assumed noise the RMS error is about 1.0x of the old
+  controller (no gain), the reversal scenario is not improved (RMS 1.03x, max 1.05x), and peak-to-peak
+  wobble was 1.5-1.8x worse in a few settings because settling is counted in it.
+- With your dead zone of 0.004 the engine already wins; 0.008 reduces wobble further
+  (wobble excess 0.35x -> 0.14x) at a small cost. Optional, not applied.
+- The calibration steadiness gate was redesigned after a mirror test showed the first version
+  refused a still subject 86 % of the time. Now (assumed noise): still accepted ~99 %, 0.3 m/s walking
+  accepted ~1 %. If it refuses a genuinely still subject on the rig, loosen
+  `StabilityMonitor.maxStandardError` first.
+
+## Not done, or done only partly (be honest about these)
+
+- **Eye tracking**: not implemented (optional refinement, deferred).
+- **Optical flow / structure from motion**: investigated, not built. Vision optical flow gives 2D
+  image motion, not depth, and costs a lot of CPU. The size cue plus ARKit forward speed is what is
+  implemented. **ARKit forward speed is experimental, default off, simulated only on a made-up rig
+  walk, untested on a real rig.**
+- **Cross-signal fusion** is limited to: size distance (confidence-weighted) + face->body ratio
+  bridge + optional ARKit ego-motion. There is no second independent depth signal on an iPhone 14.
+- **Face -> body bridge**: heuristics (body must sit below the face anchor; ratio learned every 8th
+  face detection). Unverified with real people, multiple people, or partial bodies.
+- **Object box guard**: rejects size jumps over 1.7x or moves over 12 % of the frame per cycle (about
+  70 ms), keeps the last good box and gives up after 8 rejects. Thresholds are guesses.
+- **Parallax**: the app measures depth along the phone's axis, so a phone mounted above the camera
+  does not change the distance, and the 20 cm axial offset is applied as before. What parallax
+  changes is what the phone sees at close range (the centre of the phone's view is not the centre of
+  the lens' view). Tap-to-track avoids that; centre-of-screen without a tap does not correct for it.
+- Detection still runs about every 3rd frame (every 2nd for objects) with no tracker between;
+  the engine coasts across the gaps. A 60 Hz output tick was not added because it was not simulated.
+- The IPA build workflow is unchanged and only builds. A separate manual workflow, `run-tests.yml`
+  (Actions tab -> Run unit tests -> Run workflow), runs the XCTests in the iOS Simulator. It has never
+  been run either.
+
+## Physical test plan (BMPCC4K on the rig)
+
+Do these in order. Stop and report at the first surprise. Keep AF off until marks are in.
+1. Build installs and launches. Camera still connects, manual focus slider still moves the lens,
+   AF toggle still turns off when you touch the slider (manual override).
+2. Settings survived: Calibrate -> Behaviour shows 0.15 s, 0.20 per s, 20 cm. Existing marks are
+   still listed for each mode (they should be; a backup copy was taken).
+3. Swipe up on the top bar: both panels hide, "Controls" pill appears; tap it: they return. Tap an
+   object with panels hidden: tracking still locks. Start the guided calibration while hidden: the
+   panels come back. Slider drags and the mode picker still work.
+4. Guided calibration, Object mode: first step asks for **1 m**. Change a distance with the stepper,
+   check Face is unchanged. Walk around while pressing Confirm: it should refuse and say why. Stand
+   still: it should accept within about 1.5 s. Redo one mark: the other two stay.
+5. Still subject, AF on, 2 minutes each for Face at 1.8 m and Object at 2.5 m: does the lens stay
+   quiet? If it nudges, raise the dead zone to 0.008.
+6. Walk towards and away at normal speed, then fast, then stop suddenly, then reverse. Watch for the
+   focus leading the subject (turn "Anticipate movement" off to compare) and for overshoot.
+7. Turn your head away in Face mode: the top bar should say it is following the body. Walk out of
+   frame and back: no jump to another person.
+8. Go 30 % past your furthest mark: the top bar should warn and the focus should hold, not wander.
+9. Heat: 15 minutes continuous. Check the phone-hot warning still appears.
+10. Fallback: Calibrate -> Focus engine -> "Use the new engine" off gives the previous behaviour, if
+    anything above goes wrong in the field.
+
+## Reproducing the simulation
+
+```
+cd tools/simulation
+python3 mirror_tests.py     # engine, map and gate logic checks (27)
+python3 final.py            # frozen engine vs the old controller, 9 mismatch cases
+python3 perscn.py           # per scenario, plus the perfect-distance floor
+python3 gate.py             # steadiness gate vs noise and walking speed
+python3 mapstudy.py         # interpolation / extrapolation error of the focus curve
+```
+Frozen engine parameters: stillTau 0.50 s, v0 0.025, lead 0.10 s, lead cap 15 %, outlier gate 35 %,
+re-acquire after 3, coast 0.5 s, lost after 1.5 s, min confidence 0.30. User tau is the saved smoothing.

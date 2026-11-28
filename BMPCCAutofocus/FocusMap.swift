@@ -3,8 +3,11 @@ import Foundation
 /// One calibration mark: "at this distance, this lens focus value is sharp".
 struct FocusPoint: Codable, Equatable, Identifiable {
     var id = UUID()
-    var distance: Double   // metres
+    var distance: Double   // metres, as the phone READ it when the mark was made
     var focus: Double      // 0...1 as used by the camera's Lens/Focus parameter
+    /// Added in v2 (optional so older saved marks still decode unchanged).
+    var confirmed: Double? = nil    // the distance the user said the subject was at (tape measure)
+    var quality: Double? = nil      // tracking confidence 0...1 when the mark was taken
     var inverse: Double { 1.0 / distance }
 }
 
@@ -16,10 +19,17 @@ struct FocusMap: Codable, Equatable {
 
     var isUsable: Bool { points.count >= 2 }
 
-    mutating func add(distance: Double, focus: Double) {
-        guard distance > 0.05 else { return }
+    /// How far beyond the end marks (as a fraction of distance) the curve may extrapolate before it
+    /// holds the end value. Chosen from the map study in the simulation (25 %).
+    static let extrapolationMargin = 0.25
+
+    /// Adds a mark. A mark within 3 % of an existing distance REPLACES that one (this is how a point
+    /// is retried); every other mark is left alone.
+    mutating func add(distance: Double, focus: Double, confirmed: Double? = nil, quality: Double? = nil) {
+        guard distance > 0.05, distance.isFinite, focus.isFinite else { return }
         points.removeAll { abs($0.distance - distance) / distance < 0.03 }
-        points.append(FocusPoint(distance: distance, focus: min(max(focus, 0), 1)))
+        points.append(FocusPoint(distance: distance, focus: min(max(focus, 0), 1),
+                                 confirmed: confirmed, quality: quality))
         points.sort { $0.inverse < $1.inverse }
     }
 
@@ -31,22 +41,109 @@ struct FocusMap: Codable, Equatable {
         return focus(forInverseDistance: 1.0 / d)
     }
 
-    func focus(forInverseDistance x: Double) -> Double? {
+    /// Fraction of the distance by which `x` (1/metres) lies outside the marked range. 0 inside.
+    /// For example 0.2 means the subject is 20 % nearer than the nearest mark (or 20 % further than
+    /// the furthest one).
+    func outsideFraction(forInverse x: Double) -> Double {
+        guard points.count > 1, let first = points.first, let last = points.last, x > 0 else { return 0 }
+        if x < first.inverse { return first.inverse / x - 1.0 }      // further than the far mark
+        if x > last.inverse { return 1.0 - last.inverse / x }        // nearer than the near mark
+        return 0
+    }
+
+    /// Monotone cubic (PCHIP) interpolation in 1/distance between the marks. It passes through every
+    /// mark and never overshoots between them, which a plain cubic can. With two marks it is the
+    /// same straight line as before. Beyond the end marks it extrapolates linearly, but only up to
+    /// `extrapolationMargin`, then holds. No allocation, safe to call every frame.
+    func focus(forInverseDistance xIn: Double) -> Double? {
         guard let first = points.first else { return nil }
-        guard points.count > 1, let last = points.last else { return first.focus }
-        let a: FocusPoint
-        let b: FocusPoint
-        if x <= first.inverse {
-            a = points[0]; b = points[1]
-        } else if x >= last.inverse {
-            a = points[points.count - 2]; b = last
-        } else {
-            var i = 0
-            while i + 1 < points.count - 1 && points[i + 1].inverse < x { i += 1 }
-            a = points[i]; b = points[i + 1]
+        guard points.count > 1, let last = points.last, xIn.isFinite, xIn > 0 else { return first.focus }
+        let n = points.count
+        var x = xIn
+        if x <= first.inverse || x >= last.inverse {
+            let lo = first.inverse / (1.0 + Self.extrapolationMargin)
+            let hi = last.inverse / (1.0 - Self.extrapolationMargin)
+            x = min(max(x, lo), hi)
+            let (a, b) = x <= first.inverse ? (points[0], points[1]) : (points[n - 2], points[n - 1])
+            let slope = (b.focus - a.focus) / (b.inverse - a.inverse)
+            let base = x <= first.inverse ? a : b
+            return min(max(base.focus + slope * (x - base.inverse), 0), 1)
         }
-        let t = (x - a.inverse) / (b.inverse - a.inverse)
-        return min(max(a.focus + t * (b.focus - a.focus), 0), 1)
+        var k = 0
+        while k + 1 < n - 1 && points[k + 1].inverse < x { k += 1 }
+        let p0 = points[k], p1 = points[k + 1]
+        let h = p1.inverse - p0.inverse
+        let t = (x - p0.inverse) / h
+        let m0 = tangent(at: k), m1 = tangent(at: k + 1)
+        let h00 = 2 * t * t * t - 3 * t * t + 1
+        let h10 = t * t * t - 2 * t * t + t
+        let h01 = -2 * t * t * t + 3 * t * t
+        let h11 = t * t * t - t * t
+        let y = h00 * p0.focus + h10 * h * m0 + h01 * p1.focus + h11 * h * m1
+        return min(max(y, 0), 1)
+    }
+
+    /// PCHIP tangent at mark `i` (Fritsch-Carlson, harmonic mean; end marks use the end slope).
+    private func tangent(at i: Int) -> Double {
+        let n = points.count
+        func slope(_ j: Int) -> Double {
+            (points[j + 1].focus - points[j].focus) / (points[j + 1].inverse - points[j].inverse)
+        }
+        if i == 0 { return slope(0) }
+        if i == n - 1 { return slope(n - 2) }
+        let d0 = slope(i - 1), d1 = slope(i)
+        if d0 * d1 <= 0 { return 0 }
+        let h0 = points[i].inverse - points[i - 1].inverse
+        let h1 = points[i + 1].inverse - points[i].inverse
+        let w1 = 2 * h1 + h0, w2 = h1 + 2 * h0
+        return (w1 + w2) / (w1 / d0 + w2 / d1)
+    }
+
+    /// Local steepness of focus per diopter around `x` (used by the engine to judge how much a
+    /// distance change matters). Cheap: two map lookups.
+    func slope(atInverse x: Double) -> Double {
+        let e = max(0.01, 0.03 * x)
+        guard let a = focus(forInverseDistance: x + e), let b = focus(forInverseDistance: max(x - e, 1e-3)) else { return 0.5 }
+        return abs(a - b) / (2 * e)
+    }
+
+    /// Display-only: converts what the phone READS into the distance you CONFIRMED with a tape
+    /// measure, by interpolating between marks that carry a confirmed distance. It never changes
+    /// focus. Returns nil when fewer than two marks have confirmed distances.
+    func confirmedDistance(forReading d: Double) -> Double? {
+        let pairs = points.compactMap { p -> (Double, Double)? in p.confirmed.map { (p.inverse, 1.0 / $0) } }
+        guard pairs.count >= 2, d > 0 else { return nil }
+        let x = 1.0 / d
+        let s = pairs.sorted { $0.0 < $1.0 }
+        var i = 0
+        while i + 1 < s.count - 1 && s[i + 1].0 < x { i += 1 }
+        let a = s[i], b = s[i + 1]
+        guard b.0 > a.0 else { return nil }
+        let t = min(max((x - a.0) / (b.0 - a.0), -0.3), 1.3)   // mild extrapolation only
+        let y = a.1 + t * (b.1 - a.1)
+        return y > 0 ? 1.0 / y : nil
+    }
+}
+
+extension FocusMap {
+    /// Plain-language problems with the marks. Empty if they look sensible.
+    /// The camera's focus value is 0.0 for near and 1.0 for far, so going from near to far the
+    /// value should only ever rise. A mark that breaks that is almost always a mistake.
+    func problems() -> [String] {
+        guard points.count >= 2, let farthest = points.first, let nearest = points.last else { return [] }
+        var out: [String] = []
+        if nearest.distance > 0, farthest.distance / nearest.distance < 1.5 {
+            out.append("All your marks are at similar distances. Add one much nearer or further away.")
+        }
+        // `points` runs far to near.
+        for i in 1..<points.count {
+            let far = points[i - 1], near = points[i]
+            if near.focus > far.focus + 0.01 {
+                out.append(String(format: "The mark at %.2f m focuses further away than the mark at %.2f m. One of them is probably wrong.",
+                                  near.distance, far.distance))
+            }
+        }
+        return out
     }
 }
 
@@ -119,24 +216,32 @@ struct ProfileLibrary: Codable, Equatable {
 }
 
 enum ProfileStore {
-    private static let key = "profiles.v1"
-    private static let legacyKey = "focusMap.v1"
+    static let key = "profiles.v1"
+    static let legacyKey = "focusMap.v1"
+    /// A verbatim copy of the saved marks, taken once before this version first rewrites them.
+    static let backupKey = "profiles.v1.backup-before-engine"
+    /// If saved marks ever fail to decode, the raw bytes are parked here instead of being overwritten.
+    static let rescueKey = "profiles.v1.undecodable"
 
-    static func load() -> ProfileLibrary {
-        if let data = UserDefaults.standard.data(forKey: key),
-           let lib = try? JSONDecoder().decode(ProfileLibrary.self, from: data) { return lib }
+    /// Marks saved by older versions load unchanged: every field added since is optional.
+    static func load(defaults: UserDefaults = .standard) -> ProfileLibrary {
+        if let data = defaults.data(forKey: key) {
+            if defaults.data(forKey: backupKey) == nil { defaults.set(data, forKey: backupKey) }
+            if let lib = try? JSONDecoder().decode(ProfileLibrary.self, from: data) { return lib }
+            defaults.set(data, forKey: rescueKey)      // never silently erase what could not be read
+        }
         var lib = ProfileLibrary()
         // Carry over a calibration saved by the first version of the app.
-        if let data = UserDefaults.standard.data(forKey: legacyKey),
+        if let data = defaults.data(forKey: legacyKey),
            let old = try? JSONDecoder().decode(FocusMap.self, from: data) {
             lib.profiles[0].map = old
         }
         return lib
     }
 
-    static func save(_ lib: ProfileLibrary) {
+    static func save(_ lib: ProfileLibrary, defaults: UserDefaults = .standard) {
         if let data = try? JSONEncoder().encode(lib) {
-            UserDefaults.standard.set(data, forKey: key)
+            defaults.set(data, forKey: key)
         }
     }
 }

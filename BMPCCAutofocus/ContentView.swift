@@ -1,6 +1,7 @@
 import SwiftUI
 import RealityKit
 import ARKit
+import UIKit
 
 // MARK: - AR camera view
 
@@ -51,6 +52,10 @@ struct ContentView: View {
     @State private var showCamera = false
     @State private var showCalibration = false
     @State private var showWizard = false
+    /// Swipe up on a panel to tuck the panels away, tap the "Controls" pill (or swipe up on it) to
+    /// bring them back. The panels stay in the view tree (just invisible and not tappable), so a
+    /// calibration in progress keeps its place.
+    @State private var panelsHidden = false
 
     var body: some View {
         ZStack {
@@ -60,27 +65,101 @@ struct ContentView: View {
                 .allowsHitTesting(false)
             VStack {
                 TopBar(controller: controller, camera: controller.camera, tracker: controller.tracker)
+                    .modifier(PanelSwipe(hidden: $panelsHidden))
+                    .offset(y: panelsHidden ? -260 : 0)
+                    .opacity(panelsHidden ? 0 : 1)
+                    .allowsHitTesting(!panelsHidden)
                 Spacer()
-                if showWizard {
-                    CalibrationWizard(controller: controller,
-                                      camera: controller.camera,
-                                      tracker: controller.tracker,
-                                      onClose: { showWizard = false })
-                } else {
-                    BottomBar(controller: controller,
-                              tracker: controller.tracker,
-                              showCamera: $showCamera,
-                              showCalibration: $showCalibration,
-                              showWizard: $showWizard)
+                Group {
+                    if showWizard {
+                        CalibrationWizard(controller: controller,
+                                          camera: controller.camera,
+                                          tracker: controller.tracker,
+                                          onClose: { showWizard = false })
+                    } else {
+                        BottomBar(controller: controller,
+                                  tracker: controller.tracker,
+                                  showCamera: $showCamera,
+                                  showCalibration: $showCalibration,
+                                  showWizard: $showWizard)
+                            .modifier(PanelSwipe(hidden: $panelsHidden))
+                    }
                 }
+                .offset(y: panelsHidden ? 360 : 0)
+                .opacity(panelsHidden ? 0 : 1)
+                .allowsHitTesting(!panelsHidden)
             }
             .padding()
+            .animation(.easeInOut(duration: 0.25), value: panelsHidden)
+
+            if panelsHidden {
+                HiddenHUD(controller: controller, show: { panelsHidden = false })
+                    .transition(.opacity)
+            }
         }
+        .onChange(of: showWizard) { if $0 { panelsHidden = false } }
         .sheet(isPresented: $showCamera) { CameraSheet(camera: controller.camera) }
         .sheet(isPresented: $showCalibration) {
             CalibrationSheet(controller: controller, camera: controller.camera, tracker: controller.tracker,
                              onGuide: { showCalibration = false; showWizard = true })
         }
+    }
+}
+
+/// Swipe up (a mostly vertical drag of at least 40 points) hides the panels. It is a simultaneous
+/// gesture, so buttons, pickers and sliders inside the panel keep working, and it is only attached
+/// to the panels, never to the camera view, so tap-to-track is untouched.
+struct PanelSwipe: ViewModifier {
+    @Binding var hidden: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .top) {
+                Capsule().fill(Color.secondary.opacity(0.5)).frame(width: 36, height: 4).padding(.top, 4)
+                    .allowsHitTesting(false)
+            }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 30)
+                    .onEnded { g in
+                        if g.translation.height < -40, abs(g.translation.height) > abs(g.translation.width) * 1.5 {
+                            hidden = true
+                        }
+                    }
+            )
+    }
+}
+
+/// What stays on screen while the panels are hidden: a small status line and an obvious way back.
+struct HiddenHUD: View {
+    @ObservedObject var controller: FocusController
+    var show: () -> Void
+
+    var body: some View {
+        VStack {
+            HStack(spacing: 6) {
+                Text(controller.estimateText).monospacedDigit().bold()
+                Text(controller.autofocusOn ? "AF on" : "AF off")
+                    .foregroundStyle(controller.autofocusOn ? Color.green : Color.secondary)
+                if controller.warning != nil || controller.camera.lastError != nil {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+            }
+            .font(.footnote)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(.ultraThinMaterial, in: Capsule())
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Spacer()
+            Button(action: show) {
+                Label("Controls", systemImage: "chevron.up.circle.fill")
+                    .font(.headline)
+                    .padding(.horizontal, 18).padding(.vertical, 10)
+                    .background(.ultraThinMaterial, in: Capsule())
+            }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 20).onEnded { if $0.translation.height < -30 { show() } }
+            )
+        }
+        .padding()
     }
 }
 
@@ -116,10 +195,12 @@ struct TopBar: View {
             HStack {
                 Label(cameraText, systemImage: camera.state == .connected ? "link" : "link.badge.plus")
                 Spacer()
-                if let d = controller.distance {
-                    Text(String(format: "%.2f m", d)).monospacedDigit().font(.title3.bold())
-                } else {
-                    Text("— m").font(.title3.bold())
+                VStack(alignment: .trailing, spacing: 0) {
+                    Text(controller.estimateText).monospacedDigit().font(.title3.bold())
+                    if controller.distance != nil {
+                        Text("\(tracker.hasLiDAR ? "measured" : "estimate"), \(EstimateFormat.reliability(controller.confidence)) · \(controller.trend.label)")
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
                 }
             }
             HStack {
@@ -133,6 +214,12 @@ struct TopBar: View {
             .foregroundStyle(.secondary)
             if let error = camera.lastError {
                 Text(error).font(.footnote).foregroundStyle(.red)
+            }
+            if let warning = controller.warning {
+                Text(warning).font(.footnote).foregroundStyle(.orange)
+            }
+            if let note = controller.rangeNote {
+                Text(note).font(.footnote).foregroundStyle(.orange)
             }
         }
         .padding(12)
@@ -245,6 +332,8 @@ struct CalibrationSheet: View {
     @State private var showNewSetup = false
     @State private var newName = ""
     @State private var newMM = ""
+    @State private var backupMessage: String?
+    @State private var showRestoreConfirm = false
 
     var body: some View {
         NavigationStack {
@@ -284,7 +373,7 @@ struct CalibrationSheet: View {
                         .font(.headline)
                     Text("These marks are only used for \(tracker.subject.title) tracking. Each mode keeps its own set.")
                         .font(.footnote)
-                    Text("Put a subject at a known distance, drag the slider until it is sharp on the camera's monitor, then tap Mark sharp. Repeat from near to far (for example 0.6, 1, 2, 3.5 and 5 m).")
+                    Text("Put a subject at a known distance, drag the slider until it is sharp on the camera's monitor, then tap Mark sharp. Repeat from near to far. The guided calibration suggests distances for each mode and lets you change them.")
                         .font(.footnote)
                 }
 
@@ -303,7 +392,7 @@ struct CalibrationSheet: View {
                         controller.markSharp(focus: focus)
                     } label: {
                         if let d = controller.distance {
-                            Text("Mark sharp at \(String(format: "%.2f", d)) m")
+                            Text("Mark sharp at about \(String(format: "%.2f", d)) m (estimate)")
                         } else {
                             Text("No LiDAR reading yet")
                         }
@@ -315,12 +404,17 @@ struct CalibrationSheet: View {
                     ForEach(controller.focusMap.points) { p in
                         HStack {
                             Text(String(format: "%.2f m", p.distance))
+                            if let c = p.confirmed { Text(String(format: "(tape %g m)", c)).font(.footnote).foregroundStyle(.secondary) }
                             Spacer()
                             Text(String(format: "focus %.3f", p.focus)).foregroundStyle(.secondary)
                         }
                         .swipeActions { Button("Delete", role: .destructive) { controller.removePoint(p.id) } }
                     }
                     if controller.focusMap.points.isEmpty { Text("None yet").foregroundStyle(.secondary) }
+                    ForEach(controller.focusMap.problems(), id: \.self) { problem in
+                        Label(problem, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote).foregroundStyle(.orange)
+                    }
                     if !controller.focusMap.points.isEmpty {
                         Button("Reset all", role: .destructive) { controller.resetCalibration() }
                     }
@@ -341,6 +435,26 @@ struct CalibrationSheet: View {
                     }
                 }
 
+                Section("Backup") {
+                    Button("Copy my marks to the clipboard") {
+                        UIPasteboard.general.string = controller.backupJSON()
+                        backupMessage = "Copied. Paste it into Notes or an email to keep it safe."
+                    }
+                    Button("Restore marks from the clipboard") { showRestoreConfirm = true }
+                        .alert("Replace all marks?", isPresented: $showRestoreConfirm) {
+                            Button("Replace", role: .destructive) {
+                                let ok = controller.restore(fromJSON: UIPasteboard.general.string ?? "")
+                                backupMessage = ok ? "Restored." : "The clipboard doesn't hold a valid backup."
+                            }
+                            Button("Cancel", role: .cancel) {}
+                        } message: {
+                            Text("This replaces every lens setup and mark in the app with the backup on your clipboard.")
+                        }
+                    if let backupMessage {
+                        Text(backupMessage).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+
                 Section("Behaviour") {
                     VStack(alignment: .leading) {
                         Text(String(format: "Smoothing: %.2f s", controller.smoothing))
@@ -351,9 +465,29 @@ struct CalibrationSheet: View {
                         Slider(value: $controller.maxSpeed, in: 0.1...3.0)
                     }
                     VStack(alignment: .leading) {
+                        Text(String(format: "Ignore small changes: %.3f", controller.deadZone))
+                        Slider(value: $controller.deadZone, in: 0...0.02)
+                        Text("Raise this if the focus keeps nudging back and forth on a still subject.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    VStack(alignment: .leading) {
                         Text(String(format: "Phone-to-sensor offset: %.0f cm", controller.offsetCm))
                         Slider(value: $controller.offsetCm, in: -30...30, step: 1)
+                        Text("Distance along the lens axis between the phone and the sensor plane. Mounting the phone above the camera changes what the phone sees at close range, not this number.")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
+                }
+
+                Section("Focus engine") {
+                    Toggle("Anticipate movement", isOn: $controller.predictiveFocus)
+                    Text("Aims about 0.1 s ahead of a moving subject, only when tracking is confident, and corrects on every reading. Turn off if focus ever leads the subject.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Toggle("Use the new engine", isOn: $controller.useNewEngine)
+                    Text("Off goes back to the previous filter.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Toggle("Use phone motion (experimental)", isOn: $controller.useCameraMotion)
+                    Text("Feeds the phone's own forward movement into the prediction. Untested on a real rig; leave off on a tripod.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             }
             .alert("New lens setup", isPresented: $showNewSetup) {

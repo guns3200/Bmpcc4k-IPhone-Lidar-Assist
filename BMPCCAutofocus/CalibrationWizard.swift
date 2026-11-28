@@ -10,12 +10,16 @@ struct CalibrationWizard: View {
 
     private enum Step: Equatable { case check, lensTest, mark(Int), done }
 
-    /// Near to far. Skip any you don't have room for.
-    private static let targets: [Double] = [0.6, 1.0, 2.0, 3.5]
+    /// Near, middle and far for the CURRENT tracking mode. Each mode has its own plan, stored
+    /// separately (CalibrationPlanStore), so editing one never changes another.
+    @State private var plan: CalibrationPlan = .defaults(for: .face)
+    private var targets: [Double] { plan.distances }
 
     @State private var step: Step = .check
     @State private var focus: Double = 0.5
     @State private var lensMoved: Bool?
+    @State private var markMessage: String?
+    @State private var justMarked: Int?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -39,6 +43,27 @@ struct CalibrationWizard: View {
         .onAppear {
             controller.autofocusOn = false
             focus = camera.reportedFocus ?? controller.commandedFocus
+            plan = CalibrationPlanStore.load(tracker.subject)
+        }
+        .onChange(of: tracker.subject) { newSubject in
+            plan = CalibrationPlanStore.load(newSubject)    // each mode has its own distances
+            markMessage = nil
+        }
+    }
+
+    private func edit(_ index: Int, to value: Double) {
+        plan.set(index, to: value)
+        CalibrationPlanStore.save(plan, for: tracker.subject)
+    }
+
+    private func distanceEditor(_ index: Int) -> some View {
+        Stepper(value: Binding(get: { plan.distances[index] }, set: { edit(index, to: $0) }),
+                in: CalibrationPlan.limits, step: 0.1) {
+            HStack {
+                Text(CalibrationPlan.labels[index])
+                Spacer()
+                Text(String(format: "%.1f m", plan.distances[index])).monospacedDigit().bold()
+            }
         }
     }
 
@@ -89,6 +114,22 @@ struct CalibrationWizard: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
 
+            Text("Calibration distances for \(tracker.subject.title)").font(.subheadline.bold())
+            Text("Pick distances you can comfortably set up with a tape measure. They are saved for \(tracker.subject.title) only.")
+                .font(.footnote).foregroundStyle(.secondary)
+            ForEach(0..<3, id: \.self) { distanceEditor($0) }
+            ForEach(plan.problems(), id: \.self) { problem in
+                Label(problem, systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote).foregroundStyle(.orange)
+            }
+            if plan != CalibrationPlan.defaults(for: tracker.subject) {
+                Button("Use the recommended distances") {
+                    CalibrationPlanStore.reset(tracker.subject)
+                    plan = .defaults(for: tracker.subject)
+                }
+                .font(.footnote)
+            }
+
             if marks > 0 {
                 Text("This setup already has \(marks) \(tracker.subject.title.lowercased()) marks.")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -98,7 +139,7 @@ struct CalibrationWizard: View {
 
             Button("Next") { go(.lensTest) }
                 .buttonStyle(.borderedProminent)
-                .disabled(camera.state != .connected)
+                .disabled(camera.state != .connected || !plan.isValid)
         }
     }
 
@@ -126,19 +167,19 @@ struct CalibrationWizard: View {
     }
 
     private func markStep(_ i: Int) -> some View {
-        let target = Self.targets[i]
-        let verdict = readingVerdict(target: target)
+        let target = targets[i]
+        let existing = existingMark(for: i)
         return VStack(alignment: .leading, spacing: 10) {
             Text("Put \(noun) \(distanceText(target)) from the front of the lens. Use a tape measure.")
                 .font(.subheadline)
+            distanceEditor(i)
+            if !plan.isValid {
+                Text(plan.problems().joined(separator: " ")).font(.footnote).foregroundStyle(.orange)
+            }
 
-            HStack {
-                Text("Phone reads:")
-                Text(controller.distance.map { String(format: "%.2f m", $0) } ?? "no reading")
-                    .bold().monospacedDigit()
-                Spacer()
-                Label(verdict.text, systemImage: verdict.icon)
-                    .font(.footnote).foregroundStyle(verdict.color)
+            // Re-read about four times a second without redrawing the rest of the app.
+            TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                readingCard(target: target)
             }
 
             if canFixSize(target: target) {
@@ -150,11 +191,22 @@ struct CalibrationWizard: View {
                 .font(.footnote).foregroundStyle(.secondary)
             focusControls
 
-            Button { mark(i) } label: {
-                Text("Mark sharp").frame(maxWidth: .infinity)
+            if let existing {
+                Label(String(format: "Already marked: focus %.3f. Marking again replaces only this point.", existing.focus),
+                      systemImage: "checkmark.circle")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(controller.distance == nil)
+            TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                let reading = controller.calibrationReading()
+                Button { mark(i) } label: {
+                    Text("Confirm: subject is at \(distanceText(target)), mark sharp").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!reading.isGood || !plan.isValid)
+            }
+            if let markMessage {
+                Label(markMessage, systemImage: "hand.raised.fill").font(.footnote).foregroundStyle(.orange)
+            }
 
             HStack {
                 Button("Back") { go(i == 0 ? .lensTest : .mark(i - 1)) }
@@ -165,6 +217,36 @@ struct CalibrationWizard: View {
         }
     }
 
+    /// Live reading, its reliability, and whether it is steady enough to record.
+    private func readingCard(target: Double) -> some View {
+        let reading = controller.calibrationReading()
+        let shown = reading.distance ?? controller.distance
+        let verdict = readingVerdict(target: target, reading: shown)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(tracker.hasLiDAR ? "Phone measures:" : "Phone estimates:")
+                Text(shown.map { EstimateFormat.text($0) } ?? "no reading").bold().monospacedDigit()
+                Spacer()
+                Label(verdict.text, systemImage: verdict.icon).font(.footnote).foregroundStyle(verdict.color)
+            }
+            HStack {
+                Label(reading.advice, systemImage: reading.isGood ? "checkmark.seal.fill" : "hourglass")
+                    .font(.footnote).foregroundStyle(reading.isGood ? Color.green : Color.orange)
+                Spacer()
+                Text("reliability: \(EstimateFormat.reliability(reading.confidence))").font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// The mark (if any) already saved for this step: matched by the distance you confirmed.
+    private func existingMark(for i: Int) -> FocusPoint? {
+        let target = targets[i]
+        return controller.focusMap.points.first { p in
+            guard let c = p.confirmed else { return false }
+            return abs(c - target) / target < 0.03
+        }
+    }
+
     private var doneStep: some View {
         let points = controller.focusMap.points
         return VStack(alignment: .leading, spacing: 10) {
@@ -172,11 +254,26 @@ struct CalibrationWizard: View {
                 .font(.subheadline)
             ForEach(points) { p in
                 HStack {
-                    Text(String(format: "%.2f m", p.distance))
+                    Text(p.confirmed.map { String(format: "%g m (confirmed)", $0) } ?? String(format: "%.2f m", p.distance))
                     Spacer()
                     Text(String(format: "focus %.3f", p.focus)).foregroundStyle(.secondary)
+                    if let i = targets.firstIndex(where: { t in p.confirmed.map { abs($0 - t) / t < 0.03 } ?? false }) {
+                        Button("Redo") { go(.mark(i)) }.buttonStyle(.bordered)
+                    }
                 }
                 .font(.footnote)
+            }
+            if let far = points.first?.distance, let near = points.last?.distance, points.count >= 2 {
+                Text(String(format: "Autofocus is most accurate between %.1f and %.1f m. Beyond that it extrapolates a little, then holds, with a warning and lower confidence.", near, far))
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if !tracker.hasLiDAR {
+                Text("Distances on screen are estimates from the camera picture, not LiDAR measurements.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            ForEach(controller.focusMap.problems(), id: \.self) { problem in
+                Label(problem, systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote).foregroundStyle(.orange)
             }
             if points.count < 2 {
                 Text("You need at least 2 marks. Go back and add more.")
@@ -224,7 +321,7 @@ struct CalibrationWizard: View {
 
     // MARK: - Logic
 
-    private var stepCount: Int { 3 + Self.targets.count }
+    private var stepCount: Int { 3 + targets.count }
 
     private var stepNumber: Int {
         switch step {
@@ -239,7 +336,7 @@ struct CalibrationWizard: View {
         switch step {
         case .check: return "Check your setup"
         case .lensTest: return "Test the lens"
-        case .mark(let i): return "Mark sharp at \(distanceText(Self.targets[i]))"
+        case .mark(let i): return "\(CalibrationPlan.labels[i]) mark: \(distanceText(targets[i]))"
         case .done: return "All done"
         }
     }
@@ -264,12 +361,17 @@ struct CalibrationWizard: View {
     private func go(_ s: Step) { step = s }
 
     private func advance(from i: Int) {
-        step = i + 1 < Self.targets.count ? .mark(i + 1) : .done
+        markMessage = nil
+        step = i + 1 < targets.count ? .mark(i + 1) : .done
     }
 
+    /// Only accepts a steady, confident reading. Otherwise says why and lets you try again; nothing
+    /// that was already marked is touched.
     private func mark(_ i: Int) {
-        controller.markSharp(focus: focus)
-        advance(from: i)
+        switch controller.markSharp(focus: focus, confirmed: targets[i], requireSteady: true) {
+        case .recorded: advance(from: i)
+        case .rejected(let why): markMessage = why + " Then tap again."
+        }
     }
 
     private func setFocus(_ v: Double) {
@@ -277,8 +379,8 @@ struct CalibrationWizard: View {
         controller.manualFocus(focus)
     }
 
-    private func readingVerdict(target: Double) -> (text: String, icon: String, color: Color) {
-        guard let d = controller.distance else {
+    private func readingVerdict(target: Double, reading: Double?) -> (text: String, icon: String, color: Color) {
+        guard let d = reading else {
             return ("No subject found", "exclamationmark.triangle.fill", .orange)
         }
         let error = abs(d - target) / target

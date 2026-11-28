@@ -1,9 +1,14 @@
 import Foundation
 import Combine
+import UIKit
 
-/// Turns LiDAR distance readings into smooth focus commands for the camera.
+/// Turns distance readings into smooth focus commands for the camera.
 ///
-/// distance -> (offset) -> low-pass filter in diopters -> FocusMap -> speed limiter -> Bluetooth
+/// One shared pipeline for every tracking mode:
+/// reading + confidence -> (offset) -> FocusEngine (outlier gate, adaptive smoothing, velocity,
+/// conservative prediction) -> FocusMap (this mode's calibration) -> FocusDriver (dead zone, speed
+/// limit, 0...1 clamp) -> Bluetooth.
+/// The previous filter is kept as "classic" so it can be switched back on if the new one misbehaves.
 final class FocusController: ObservableObject {
     let camera = BMDCamera()
     let tracker = DepthTracker()
@@ -19,8 +24,35 @@ final class FocusController: ObservableObject {
     @Published var autoSwitchByZoom: Bool = UserDefaults.standard.bool(forKey: "settings.autoSwitchByZoom") {
         didSet { UserDefaults.standard.set(autoSwitchByZoom, forKey: "settings.autoSwitchByZoom") }
     }
-    @Published private(set) var distance: Double?        // smoothed metres, for display
+    @Published private(set) var distance: Double?        // smoothed metres (after the mount offset)
     @Published private(set) var commandedFocus: Double = 0.5
+    /// Reliability of the current estimate, 0...1, and what the subject is doing. Display only.
+    @Published private(set) var confidence: Double = 0
+    @Published private(set) var trend: MotionTrend = .unknown
+    /// Set when the subject is outside the calibrated range or the body is standing in for the face.
+    @Published private(set) var rangeNote: String?
+    @Published private(set) var viaBody = false
+
+    /// New in this version. Keys are new; existing saved settings are not touched.
+    /// Anticipate subject motion by about 0.1 s (always corrected by the next reading).
+    @Published var predictiveFocus: Bool = UserDefaults.standard.object(forKey: "settings.predictiveFocus") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(predictiveFocus, forKey: "settings.predictiveFocus") }
+    }
+    /// false = the previous filter (median + low-pass), as a fallback.
+    @Published var useNewEngine: Bool = UserDefaults.standard.object(forKey: "settings.useNewEngine") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(useNewEngine, forKey: "settings.useNewEngine"); engine.reset(); filteredInverse = nil }
+    }
+    /// EXPERIMENTAL and off by default: feed the phone's own forward motion (ARKit) into the prediction.
+    @Published var useCameraMotion: Bool = UserDefaults.standard.object(forKey: "settings.useCameraMotion") as? Bool ?? false {
+        didSet { UserDefaults.standard.set(useCameraMotion, forKey: "settings.useCameraMotion") }
+    }
+
+    /// Distance as shown to the user: an estimate, rounded, mapped to the tape-measure distances you
+    /// confirmed during calibration when there are at least two of them.
+    var estimateText: String {
+        guard let d = distance else { return "— m" }
+        return EstimateFormat.text(focusMap.confirmedDistance(forReading: d) ?? d)
+    }
 
     /// Time constant of the distance filter, seconds. Higher = calmer, slower to react.
     @Published var smoothing: Double = Settings.load("smoothing", default: 0.25) {
@@ -29,6 +61,11 @@ final class FocusController: ObservableObject {
     /// Maximum focus travel per second (1.0 = the full ring in one second).
     @Published var maxSpeed: Double = Settings.load("maxSpeed", default: 0.8) {
         didSet { Settings.save("maxSpeed", maxSpeed) }
+    }
+    /// Focus changes smaller than this (0...1 of the focus range) are ignored, so the lens
+    /// doesn't hunt when the subject is standing still.
+    @Published var deadZone: Double = Settings.load("deadZone", default: 0.004) {
+        didSet { Settings.save("deadZone", deadZone) }
     }
     /// Distance between the phone's LiDAR and the lens' sensor plane, centimetres.
     /// Positive if the phone is in front of the sensor plane.
@@ -40,12 +77,24 @@ final class FocusController: ObservableObject {
     private var lastTimestamp: TimeInterval?
     private var lastSent: Double = -1
     private var snapOnNextUpdate = false
+    private var recent: [Double] = []      // classic path: last few readings (as 1/metres), for the median
+    private var missing = 0
+    private var moving = false
+
+    // New engine path
+    private var engine = FocusEngine(params: EngineParams())
+    private var driver = FocusDriver(start: 0.5)
+    private var stability = StabilityMonitor()
+    private var lastShownConfidence = 0.0
+
+    /// Heat or battery problems worth telling the user about.
+    @Published private(set) var warning: String?
 
     private var cancellables = Set<AnyCancellable>()
 
     init() {
         library = ProfileStore.load()
-        tracker.onDistance = { [weak self] d, t in self?.ingest(distance: d, time: t) }
+        tracker.onMeasurement = { [weak self] m in self?.ingest(m) }
         camera.$reportedZoomMM
             .receive(on: DispatchQueue.main)
             .sink { [weak self] mm in self?.zoomChanged(mm) }
@@ -55,13 +104,45 @@ final class FocusController: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.subjectChanged() }
             .store(in: &cancellables)
+
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        let names: [Notification.Name] = [ProcessInfo.thermalStateDidChangeNotification,
+                                          UIDevice.batteryLevelDidChangeNotification,
+                                          UIDevice.batteryStateDidChangeNotification]
+        for name in names {
+            NotificationCenter.default.publisher(for: name)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in self?.refreshWarning() }
+                .store(in: &cancellables)
+        }
+        refreshWarning()
+    }
+
+    private func refreshWarning() {
+        var parts: [String] = []
+        let thermal = ProcessInfo.processInfo.thermalState
+        if thermal == .serious || thermal == .critical {
+            parts.append("Phone is hot, so tracking is slowed down to cool it.")
+        }
+        let level = UIDevice.current.batteryLevel
+        if level >= 0, level < 0.2, UIDevice.current.batteryState == .unplugged {
+            parts.append("Battery low (\(Int(level * 100))%). Plug in a power bank.")
+        }
+        warning = parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
     /// A different tracking mode has its own calibration, so stop and start fresh.
     private func subjectChanged() {
         autofocusOn = false
         filteredInverse = nil
+        recent.removeAll()
+        engine.reset()
+        stability.reset()
         distance = nil
+        confidence = 0
+        trend = .unknown
+        rangeNote = nil
+        viaBody = false
         objectWillChange.send()
     }
 
@@ -72,13 +153,92 @@ final class FocusController: ObservableObject {
 
     // MARK: - Live loop (main thread)
 
-    private func ingest(distance raw: Double?, time: TimeInterval) {
+    private func ingest(_ m: FocusReading) {
+        if m.lost { engine.reset(); stability.reset() }
+        if useNewEngine { ingestEngine(m) } else { ingestClassic(distance: m.distance, time: m.time) }
+    }
+
+    private func ingestEngine(_ m: FocusReading) {
+        defer { lastTimestamp = m.time }
+        let dt = min(max(m.time - (lastTimestamp ?? m.time), 0.001), 0.25)
+
+        // Distance from the sensor plane, in diopters. nil if there is no usable reading.
+        var z: Double?
+        if let raw = m.distance, raw.isFinite {
+            let metres = max(0.15, raw + offsetCm / 100.0)
+            z = 1.0 / metres
+            stability.add(time: m.time, inverse: 1.0 / metres, confidence: m.confidence)
+        }
+
+        // Settings that belong to the user flow straight into the engine. Nothing is overwritten.
+        engine.params.tau = max(smoothing, 0.01)
+        engine.params.stillTau = max(0.50, smoothing)
+        engine.params.lead = predictiveFocus ? 0.10 : 0
+        let map = focusMap
+        let slope = engine.ready ? map.slope(atInverse: engine.x) : 0.5
+        let ego = (useCameraMotion && z != nil) ? m.egoForwardSpeed * engine.x * engine.x : 0
+        guard let out = engine.update(time: m.time, z: z, confidence: m.confidence, slope: slope, egoRate: ego) else { return }
+
+        // Outside the calibrated range the focus is a guess: no prediction, lower confidence, a note.
+        let outside = map.isUsable ? map.outsideFraction(forInverse: out.smoothed) : 0
+        engine.predictionEnabled = outside == 0
+        publish(out, outside: outside, map: map, viaBody: m.viaBody)
+
+        guard autofocusOn, let target = map.focus(forInverseDistance: out.target) else { return }
+        if snapOnNextUpdate {
+            snapOnNextUpdate = false
+            // Start from where the lens really is if the camera tells us, else from the target.
+            driver.jump(to: camera.reportedFocus ?? target)
+            commandedFocus = driver.command
+        }
+        // A lost subject holds focus; it never wanders off on a stale prediction.
+        if out.state == .lost { return }
+        commandedFocus = driver.step(target: target, dt: dt, maxSpeed: maxSpeed, deadZone: deadZone)
+        if abs(commandedFocus - lastSent) >= 0.0015 {
+            camera.sendFocus(commandedFocus)
+            lastSent = commandedFocus
+        }
+    }
+
+    /// Only touches @Published values when the displayed result would actually change.
+    private func publish(_ out: EngineOutput, outside: Double, map: FocusMap, viaBody body: Bool) {
+        let shown = 1.0 / max(out.smoothed, 0.02)
+        if let d = distance { if abs(d - shown) / shown > 0.01 { distance = shown } } else { distance = shown }
+
+        let penalty = min(outside * 1.5, 0.6)
+        let c = (out.state == .tracking ? out.confidence : out.confidence * 0.5) * (1 - penalty) * (body ? 0.8 : 1)
+        if abs(c - lastShownConfidence) >= 0.05 { lastShownConfidence = c; confidence = c }
+        if engine.trend != trend { trend = engine.trend }
+        if body != viaBody { viaBody = body }
+
+        var note: String?
+        if outside > FocusMap.extrapolationMargin {
+            note = "Far outside your calibrated range: holding the end focus. Add a mark there."
+        } else if outside > 0.03 {
+            note = "Outside your calibrated range: focus is an extrapolation. Add a mark there."
+        } else if body {
+            note = "Face not visible: following the body."
+        }
+        if note != rangeNote { rangeNote = note }
+    }
+
+    /// The previous live loop, unchanged: median-5 -> low-pass in 1/d -> map -> dead zone -> rate limit.
+    private func ingestClassic(distance raw: Double?, time: TimeInterval) {
         defer { lastTimestamp = time }
-        guard let raw else { return }   // no reading: hold the current focus
+        guard let raw else {            // no reading: hold the current focus
+            missing += 1
+            if missing > 15 { recent.removeAll() }
+            return
+        }
+        missing = 0
 
         let dt = min(max(time - (lastTimestamp ?? time), 0.001), 0.25)
         let metres = max(0.15, raw + offsetCm / 100.0)
-        let x = 1.0 / metres
+
+        // A median of the last 5 readings throws out one-frame spikes before the smoothing.
+        recent.append(1.0 / metres)
+        if recent.count > 5 { recent.removeFirst() }
+        let x = recent.sorted()[recent.count / 2]
 
         if let f = filteredInverse {
             let alpha = 1.0 - exp(-dt / max(smoothing, 0.01))
@@ -90,16 +250,21 @@ final class FocusController: ObservableObject {
 
         let shown = 1.0 / filtered
         if let d = distance { if abs(d - shown) / shown > 0.01 { distance = shown } } else { distance = shown }
+        stability.add(time: time, inverse: 1.0 / metres, confidence: 0.8)
 
         guard autofocusOn, let target = focusMap.focus(forInverseDistance: filtered) else { return }
 
         if snapOnNextUpdate {
             snapOnNextUpdate = false
-            // Start from where the lens really is if the camera tells us, else jump to the target.
             commandedFocus = camera.reportedFocus ?? target
+            moving = false
         }
-        let maxStep = maxSpeed * dt
-        commandedFocus += max(-maxStep, min(maxStep, target - commandedFocus))
+        let error = target - commandedFocus
+        if moving || abs(error) > deadZone {
+            moving = abs(error) > deadZone * 0.4
+            let maxStep = maxSpeed * dt
+            commandedFocus += max(-maxStep, min(maxStep, error))
+        }
 
         if abs(commandedFocus - lastSent) >= 0.0015 {
             camera.sendFocus(commandedFocus)
@@ -112,16 +277,46 @@ final class FocusController: ObservableObject {
     /// Move the lens by hand from the app. Turns autofocus off so the two don't fight.
     func manualFocus(_ value: Double) {
         autofocusOn = false
-        commandedFocus = value
-        lastSent = value
-        camera.sendFocus(value)
+        let safe = min(max(value.isFinite ? value : 0.5, 0), 1)
+        commandedFocus = safe
+        lastSent = safe
+        driver.jump(to: safe)
+        camera.sendFocus(safe)
     }
 
-    /// Records "the lens is sharp on the subject right now".
-    func markSharp(focus: Double) {
-        guard let d = distance else { return }
-        library.updateActive(subject: tracker.subject.rawValue) { $0.add(distance: d, focus: focus) }
+    /// What the wizard needs to know right now: is the reading steady and confident enough to record?
+    func calibrationReading() -> StabilityMonitor.Reading {
+        stability.assess(now: ProcessInfo.processInfo.systemUptime)
+    }
+
+    enum MarkResult: Equatable {
+        case recorded(distance: Double)
+        case rejected(String)
+    }
+
+    /// Records "the lens is sharp on the subject right now". With `requireSteady` (the guided
+    /// wizard) the mark is refused unless the last second of readings was steady and confident, and
+    /// the recorded distance is the median of that second rather than a single frame. Marks at other
+    /// distances are never touched; a mark within 3 % of the same distance replaces it (a retry).
+    @discardableResult
+    func markSharp(focus: Double, confirmed: Double? = nil, requireSteady: Bool = false) -> MarkResult {
+        let reading = calibrationReading()
+        let d: Double
+        var quality: Double?
+        if reading.isGood, let steady = reading.distance {
+            d = steady; quality = reading.confidence
+        } else if requireSteady {
+            return .rejected(reading.advice)
+        } else if let current = distance {
+            d = current
+        } else {
+            return .rejected("No subject found")
+        }
+        library.updateActive(subject: tracker.subject.rawValue) {
+            $0.add(distance: d, focus: focus, confirmed: confirmed, quality: quality)
+        }
         ProfileStore.save(library)
+        return .recorded(distance: d)
     }
 
     func removePoint(_ id: UUID) {
@@ -133,6 +328,28 @@ final class FocusController: ObservableObject {
         library.updateActive(subject: tracker.subject.rawValue) { $0.removeAll() }
         ProfileStore.save(library)
         autofocusOn = false
+    }
+
+    // MARK: - Backup
+
+    /// Every lens setup and mark, as text you can paste somewhere safe.
+    func backupJSON() -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return (try? encoder.encode(library)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+    }
+
+    /// Replaces everything with a backup made by `backupJSON()`. Returns false if the text isn't one.
+    @discardableResult
+    func restore(fromJSON text: String) -> Bool {
+        guard let data = text.data(using: .utf8),
+              let restored = try? JSONDecoder().decode(ProfileLibrary.self, from: data),
+              !restored.profiles.isEmpty,
+              restored.profiles.contains(where: { $0.id == restored.activeID }) else { return false }
+        autofocusOn = false
+        library = restored
+        ProfileStore.save(restored)
+        return true
     }
 
     // MARK: - Lens setups
@@ -164,7 +381,7 @@ final class FocusController: ObservableObject {
     }
 }
 
-private enum Settings {
+enum Settings {
     static func load(_ key: String, default value: Double) -> Double {
         UserDefaults.standard.object(forKey: "settings.\(key)") as? Double ?? value
     }

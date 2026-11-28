@@ -1,0 +1,177 @@
+# Simulation output, regenerated with: cd tools/simulation && python3 <script>
+# SIMULATION ONLY. None of this proves real-world autofocus performance.
+
+======== validate.py ========
+== A. Why adapt 0/1/2/3 gave identical results in the last session ==
+pattern found in the line it was meant to change: False
+-> str.replace() does nothing when the pattern is missing, so the adaptive term was never
+   inserted and the 'adapt' argument was never read. The identical numbers were a no-op, not a result.
+
+== B. Instrumentation: is the adaptive smoothing executing now? ==
+still_mid
+  adapt=0: tau_eff min 0.150  mean 0.150  max 0.150   mean stillness 0.85
+  adapt=1: tau_eff min 0.224  mean 0.295  max 0.300   mean stillness 0.97
+  adapt=2: tau_eff min 0.379  mean 0.446  max 0.450   mean stillness 0.99
+  adapt=3: tau_eff min 0.548  mean 0.596  max 0.600   mean stillness 0.99
+walk_approach
+  adapt=0: tau_eff min 0.150  mean 0.150  max 0.150   mean stillness 0.69
+  adapt=1: tau_eff min 0.162  mean 0.262  max 0.300   mean stillness 0.75
+  adapt=2: tau_eff min 0.176  mean 0.377  max 0.450   mean stillness 0.76
+  adapt=3: tau_eff min 0.192  mean 0.492  max 0.600   mean stillness 0.76
+
+== C. Velocity units: feed a known ramp in diopters, read the estimate back ==
+true velocity +0.100 diopters/s ->  engine v = 0.1000
+focus slope at x=0.5: 0.452 focus-units per diopter
+so v * slope = 0.0452 focus-units/s  (this is the quantity compared with v0)
+a walk at 0.8 m/s at 2 m is dx/dt = 0.8/4 = 0.20 diopters/s -> 0.090 focus-units/s
+
+======== vnoise.py ========
+still at 1.0 m: |v|*slope focus-units/s  median 0.0062  p90 0.0153  max 0.0741
+still at 2.0 m: |v|*slope focus-units/s  median 0.0104  p90 0.0247  max 0.0894
+still at 3.2 m: |v|*slope focus-units/s  median 0.0108  p90 0.0249  max 0.0601
+walking 0.8 m/s at 1.0 m: true focus speed 0.220 focus-units/s
+walking 0.8 m/s at 2.0 m: true focus speed 0.090 focus-units/s
+walking 0.8 m/s at 3.2 m: true focus speed 0.039 focus-units/s
+
+======== mapstudy.py ========
+== Map study 1: interpolation error vs the lens's true curve (inside the marked range) ==
+  marks (0.8, 1.8, 3.5)  linear mean err 0.0104   max err 0.0214
+  marks (0.8, 1.8, 3.5)  pchip  mean err 0.0065   max err 0.0134
+  marks (0.8, 1.2, 1.8, 2.6, 3.5)  linear mean err 0.0047   max err 0.0110
+  marks (0.8, 1.2, 1.8, 2.6, 3.5)  pchip  mean err 0.0045   max err 0.0104
+  marks (1.5, 3.0, 5.0)  linear mean err 0.0067   max err 0.0137
+  marks (1.5, 3.0, 5.0)  pchip  mean err 0.0051   max err 0.0108
+  marks (1.0, 2.5, 5.0)  linear mean err 0.0107   max err 0.0254
+  marks (1.0, 2.5, 5.0)  pchip  mean err 0.0066   max err 0.0149
+
+== Map study 2: beyond the end marks (subject 15% nearer than nearest mark, and 25% / 40% nearer; far side likewise) ==
+  15% near of range (d=1.27 m): hold 0.0348  linear 0.0202  margin25% 0.0202
+  15% far of range (d=5.75 m): hold 0.0244  linear 0.0067  margin25% 0.0067
+  25% near of range (d=1.12 m): hold 0.0612  linear 0.0426  margin25% 0.0426
+  25% far of range (d=6.25 m): hold 0.0385  linear 0.0091  margin25% 0.0091
+  40% near of range (d=0.90 m): hold 0.1059  linear 0.1017  margin25% 0.0085
+  40% far of range (d=7.00 m): hold 0.0567  linear 0.0135  margin25% 0.0260
+
+======== final.py (frozen engine vs shipped controller, 9 mismatch cases) ========
+### F still.50 v0.025 lead.10 nref0 dead.008
+case                    score    rms    max  wobExc  wobP2P    lat  recov  inTol inTol_s
+baseline                0.584   0.76   0.86    0.13    0.79   0.72   0.47   0.79    0.63
+noise x0.5              0.571   0.75   0.84    0.14    1.56   0.70   0.45   0.80    0.63
+noise x2                0.658   0.86   0.94    0.23    0.59   0.79   0.53   0.76    0.59
+noise x3                0.781   1.02   1.08    0.33    0.69   0.93   0.61   0.68    0.56
+body plan 1.5/3/5       0.865   1.05   0.87    0.08    0.20   0.76   1.14   0.41    0.54
+object plan 1/2.5/5     0.577   0.70   0.72    0.17    0.73   0.76   0.57   0.77    0.57
+vmax 0.5                0.573   0.75   0.85    0.12    0.79   0.70   0.48   0.80    0.63
+tau.25 vmax.8           0.598   0.74   0.82    0.24    1.21   0.66   0.56   0.78    0.61
+tau .4                  0.620   0.73   0.80    0.46    1.75   0.64   0.52   0.76    0.57
+worst 0.865
+
+======== perscn.py (per scenario; user settings tau 0.15 / vmax 0.20) ========
+
+-- shipped (user settings)
+scenario               rms       max    in_tol    wobblewobble_p2p   latency overshoot  recovery
+still_near          0.0174    0.0231    0.7056    0.0809    0.0129                              
+still_mid           0.0099    0.0193    0.9554    0.1652    0.0220                              
+still_far           0.0070    0.0153    0.9995    0.1469    0.0198                              
+slow_approach       0.0167    0.0287    0.7224                        0.7383                    
+slow_retreat        0.0074    0.0184    0.9962                        0.1550                    
+walk_approach       0.0293    0.0613    0.4623    0.0169    0.0080    0.5483                    
+walk_retreat        0.0181    0.0423    0.7552    0.0329    0.0123    0.3883                    
+fast_approach       0.0420    0.1250    0.4472    0.0188    0.0073    0.4867                    
+accel_decel         0.0293    0.0530    0.4155    0.0150    0.0077                              
+sudden_stop         0.0298    0.0615    0.4520    0.0145    0.0073              0.0000    1.5775
+reversal            0.0267    0.0620    0.5986    0.0437    0.0156              0.0000    2.3750
+noisy_walk          0.0303    0.0679    0.4753    0.0728    0.0217                              
+occlusion           0.0319    0.0777    0.4309    0.0166    0.0077                        2.3567
+dropped_frames      0.0365    0.0798    0.4004    0.0061    0.0051                              
+irregular_time      0.0324    0.0689    0.4556    0.0119    0.0079                              
+
+-- FROZEN engine, user's saved dead zone
+scenario               rms       max    in_tol    wobblewobble_p2p   latency overshoot  recovery
+still_near          0.0119    0.0185    0.8669    0.0233    0.0104                              
+still_mid           0.0070    0.0135    0.9980    0.0589    0.0150                              
+still_far           0.0062    0.0132    0.9990    0.0565    0.0140                              
+slow_approach       0.0104    0.0210    0.9567                        0.4650                    
+slow_retreat        0.0078    0.0171    0.9998                        0.1550                    
+walk_approach       0.0183    0.0424    0.7239    0.0021    0.0098    0.3317                    
+walk_retreat        0.0170    0.0500    0.8545    0.0069    0.0090    0.1300                    
+fast_approach       0.0392    0.1243    0.7348    0.0060    0.0096    0.5117                    
+accel_decel         0.0174    0.0396    0.7430    0.0048    0.0076                              
+sudden_stop         0.0186    0.0455    0.7370    0.0066    0.0101              0.0092    0.3858
+reversal            0.0273    0.0647    0.6470    0.0024    0.0078              0.0003    1.7150
+noisy_walk          0.0223    0.0544    0.7168    0.0307    0.0143                              
+occlusion           0.0224    0.0611    0.6951    0.0032    0.0082                        1.1383
+dropped_frames      0.0278    0.0677    0.6332    0.0030    0.0102                              
+irregular_time      0.0206    0.0497    0.7146    0.0042    0.0102                              
+
+-- FROZEN engine, dead zone 0.008 (suggested optional)
+scenario               rms       max    in_tol    wobblewobble_p2p   latency overshoot  recovery
+still_near          0.0127    0.0166    0.7821    0.0073    0.0063                              
+still_mid           0.0072    0.0119    1.0000    0.0271    0.0122                              
+still_far           0.0067    0.0123    0.9989    0.0233    0.0114                              
+slow_approach       0.0113    0.0230    0.9222                        0.5183                    
+slow_retreat        0.0083    0.0190    0.9929                        0.2000                    
+walk_approach       0.0185    0.0434    0.7207    0.0000    0.0109    0.3350                    
+walk_retreat        0.0173    0.0502    0.8454    0.0003    0.0066    0.1317                    
+fast_approach       0.0393    0.1243    0.7431    0.0007    0.0091    0.5117                    
+accel_decel         0.0176    0.0405    0.7402    0.0015    0.0069                              
+sudden_stop         0.0185    0.0458    0.7360    0.0000    0.0083              0.0088    0.3892
+reversal            0.0275    0.0649    0.6482    0.0000    0.0055              0.0003    1.7150
+noisy_walk          0.0226    0.0550    0.7237    0.0140    0.0126                              
+occlusion           0.0229    0.0632    0.6953    0.0000    0.0088                        1.1908
+dropped_frames      0.0281    0.0688    0.6234    0.0000    0.0085                              
+irregular_time      0.0209    0.0505    0.7102    0.0013    0.0094                              
+
+-- ORACLE: perfect distance, same map and controller (the floor from the map + lens plant alone)
+scenario               rms       max    in_tol    wobblewobble_p2p   latency overshoot  recovery
+still_near          0.0109    0.0109    0.9167    0.0000    0.0000                              
+still_mid           0.0044    0.0044    1.0000    0.0000    0.0000                              
+still_far           0.0051    0.0051    1.0000    0.0000    0.0000                              
+slow_approach       0.0087    0.0167    0.9816                        0.3867                    
+slow_retreat        0.0071    0.0138    0.9992                        0.0883                    
+walk_approach       0.0164    0.0381    0.7496    0.0000    0.0046    0.2850                    
+walk_retreat        0.0153    0.0460    0.8820    0.0000    0.0050    0.0717                    
+fast_approach       0.0339    0.1066    0.7489    0.0000    0.0043    0.4417                    
+accel_decel         0.0146    0.0318    0.7917    0.0000    0.0042                              
+sudden_stop         0.0166    0.0392    0.7553    0.0000    0.0043              0.0067    0.3275
+reversal            0.0236    0.0584    0.6977    0.0000    0.0046              0.0002    1.4358
+noisy_walk          0.0164    0.0381    0.7496    0.0000    0.0046                              
+occlusion           0.0190    0.0527    0.7116    0.0000    0.0043                        1.0000
+dropped_frames      0.0233    0.0576    0.6877    0.0000    0.0064                              
+irregular_time      0.0186    0.0436    0.7170    0.0000    0.0052                              
+
+======== gate.py (calibration steadiness gate vs noise) ========
+noise x0.5: stillm/s: pass 99% err 0.7%  0.1m/s: pass 14% err 1.2%  0.2m/s: pass 0% err nan%  0.3m/s: pass 0% err nan%  0.5m/s: pass 0% err nan%
+noise x1: stillm/s: pass 99% err 1.5%  0.1m/s: pass 79% err 1.6%  0.2m/s: pass 16% err 2.2%  0.3m/s: pass 1% err 4.5%  0.5m/s: pass 0% err nan%
+noise x2: stillm/s: pass 95% err 2.9%  0.1m/s: pass 93% err 3.2%  0.2m/s: pass 73% err 3.3%  0.3m/s: pass 46% err 3.9%  0.5m/s: pass 9% err 7.7%
+noise x3: stillm/s: pass 39% err 4.4%  0.1m/s: pass 38% err 5.0%  0.2m/s: pass 34% err 4.7%  0.3m/s: pass 34% err 5.5%  0.5m/s: pass 15% err 8.3%
+
+======== mirror_tests.py ========
+PASS stationary settles, no velocity x=0.5000 v=0.00000
+PASS adaptive tau: still > 0.45 0.500
+PASS adaptive tau: moving < still-0.1 and >= tau 0.248
+PASS one spike ignored x=0.500
+PASS real jump reacquired x=1.500
+PASS low-confidence readings ignored x=0.500 coasting
+PASS lost: reported, no prediction, velocity decayed v=0.0013
+PASS prediction anticipates approach, capped lead dx=0.0400
+PASS lead=0 disables prediction 
+PASS irregular/duplicate timestamps stay finite and converge x=0.500
+PASS non-finite input ignored 
+PASS ego feed-forward reduces lag on a moving rig plain=0.301 ego=0.015
+PASS PCHIP monotone between marks 
+PASS margin: held beyond 25% 
+PASS margin: still extrapolating inside 25% 
+PASS still subject passes the gate (>=95%) at sim noise x1 incl. outliers 100%
+PASS still subject still passes at 2x the assumed noise (>=85%) 95%
+PASS walking at 0.3 m/s is rejected (>=95%) 99%
+PASS walking at 0.5 m/s is rejected (>=95%) 100%
+PASS jumpy -> unstable 
+PASS low confidence -> lowConfidence 
+PASS stale -> noSubject 
+PASS empty -> noSubject 
+PASS 4 samples -> collecting 
+PASS recorded distance is more accurate than a single frame gate 1.61% vs single frame 3.85%
+PASS Swift testSteady inputs: ok and 1.8 +/- 0.03 ok 1.801
+PASS Swift testWalking inputs: not ok drifting
+FAILED: none

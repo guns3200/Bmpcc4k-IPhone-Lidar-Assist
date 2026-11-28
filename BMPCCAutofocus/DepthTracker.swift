@@ -1,6 +1,7 @@
 import ARKit
 import Vision
 import UIKit
+import simd
 
 /// What the app follows. Face, body and animal are found automatically; object is tap-to-track.
 enum Subject: String, CaseIterable, Identifiable {
@@ -57,6 +58,16 @@ enum Subject: String, CaseIterable, Identifiable {
     }
 }
 
+/// One reading handed to the focus pipeline. All distances are ESTIMATES unless `hasLiDAR`.
+struct FocusReading {
+    var distance: Double?            // metres as the phone sees it (before the mount offset); nil = nothing usable
+    var confidence: Double           // 0...1, how much to trust it
+    var time: TimeInterval           // ARFrame timestamp, seconds
+    var viaBody = false              // face mode only: the face was lost and the body carried the estimate
+    var egoForwardSpeed: Double = 0  // phone's own speed along its viewing axis, m/s (ARKit), + = forward
+    var lost = false                 // the followed subject was given up on
+}
+
 /// Measures the distance to your subject and follows it.
 ///
 /// - With LiDAR (iPhone Pro): depth comes from the LiDAR depth map.
@@ -88,6 +99,8 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
 
     /// Called on the main thread ~20-30x per second. `nil` means no valid reading.
     var onDistance: ((Double?, TimeInterval) -> Void)?
+    /// The same reading with confidence. This is what the focus pipeline uses.
+    var onMeasurement: ((FocusReading) -> Void)?
 
     // Set from the main thread by the AR view.
     var viewportSize: CGSize = .zero
@@ -133,6 +146,22 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
     private var tracking = false
     private var misses = 0
     private var frameCount = 0
+    private var streak = 0                  // consecutive good detections, for the confidence ramp-up
+
+    // Phone's own motion (ARKit world tracking), used only if the user enables it.
+    private var prevCamPos: SIMD3<Float>?
+    private var prevCamTime: TimeInterval = 0
+    private var egoSpeed = 0.0
+
+    // Face -> body continuity (face mode). The ratio is faceDistance / bodyDistance, learned while both are visible.
+    private var bridgeRatio: Double?
+    private var lastFaceCenter: CGPoint?
+    private var lastFaceTime: TimeInterval = -100
+    private var faceCycles = 0
+
+    // Object box drift guard.
+    private var lastObjectBox: CGRect?
+    private var objectRejects = 0
 
     func attach(_ session: ARSession) {
         self.session = session
@@ -195,6 +224,11 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         tracking = false
         misses = 0
         request = nil
+        streak = 0
+        bridgeRatio = nil
+        lastFaceCenter = nil
+        lastObjectBox = nil
+        objectRejects = 0
     }
 
     // MARK: - ARSessionDelegate (runs on `queue`)
@@ -203,12 +237,30 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         var distance: Float?
         var box: CGRect       // normalised image coords, origin top-left
         var lost = false
+        var confidence = 0.0
+        var viaBody = false
+    }
+
+    /// The phone's own forward speed from ARKit's camera pose. Cheap, runs every frame.
+    private func updateEgo(_ frame: ARFrame) {
+        let m = frame.camera.transform
+        let pos = SIMD3<Float>(m.columns.3.x, m.columns.3.y, m.columns.3.z)
+        let forward = -SIMD3<Float>(m.columns.2.x, m.columns.2.y, m.columns.2.z)
+        defer { prevCamPos = pos; prevCamTime = frame.timestamp }
+        guard case .normal = frame.camera.trackingState, let prev = prevCamPos else { egoSpeed = 0; return }
+        let dt = frame.timestamp - prevCamTime
+        guard dt > 0.001, dt < 0.2 else { return }
+        let s = Double(simd_dot(pos - prev, forward)) / dt
+        egoSpeed += 0.2 * (min(max(s, -3), 3) - egoSpeed)
     }
 
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
+        updateEgo(frame)
         frameCount += 1
         // Object tracking is cheap. The detectors are heavier, so run them less often.
-        guard frameCount % (subjectQ == .object ? 2 : 3) == 0 else { return }
+        // When the phone is hot, do half as much work.
+        let hot = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
+        guard frameCount % ((subjectQ == .object ? 2 : 3) * (hot ? 2 : 1)) == 0 else { return }
 
         let reticle = CGRect(x: 0.47, y: 0.46, width: 0.06, height: 0.08)
         let outcome = subjectQ == .object ? measureObject(frame, reticle: reticle)
@@ -221,6 +273,10 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         let timestamp = frame.timestamp
         let distance = outcome.distance
         let lost = outcome.lost
+        let reading = FocusReading(distance: distance.map(Double.init),
+                                  confidence: distance == nil ? 0 : min(max(outcome.confidence, 0), 1),
+                                  time: timestamp, viaBody: outcome.viaBody,
+                                  egoForwardSpeed: egoSpeed, lost: lost)
 
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
@@ -230,7 +286,8 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
                 self.target = .center
                 self.status = "Lost subject, tap to pick again"
             }
-            self.onDistance?(distance.map(Double.init), timestamp)
+            self.onDistance?(reading.distance, timestamp)
+            self.onMeasurement?(reading)
         }
     }
 
@@ -238,11 +295,20 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         DispatchQueue.main.async { self.status = "AR error: \(error.localizedDescription)" }
     }
 
+    // MARK: - Confidence helpers
+
+    /// A bigger subject in the picture means a smaller relative pixel error in the size-based distance.
+    private func sizeFactor(_ sizePx: CGFloat) -> Double { min(max(Double(sizePx) / 80.0, 0.3), 1.0) }
+
+    /// New detections start a little unsure and gain trust as they hold steady.
+    private func rampUp() -> Double { min(1.0, 0.55 + 0.15 * Double(streak)) }
+
     // MARK: - Object (tap to track)
 
     private func measureObject(_ frame: ARFrame, reticle: CGRect) -> Outcome {
         var box: CGRect?
         var lost = false
+        var trackerConfidence = 1.0
 
         if let seed = pendingSeed {
             pendingSeed = nil
@@ -253,6 +319,9 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
                 let req = VNTrackObjectRequest(detectedObjectObservation: VNDetectedObjectObservation(boundingBox: vision))
                 req.trackingLevel = .fast
                 request = req
+                lastObjectBox = nil
+                objectRejects = 0
+                streak = 0
             }
         }
 
@@ -260,9 +329,23 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
             do {
                 try sequenceHandler.perform([req], on: frame.capturedImage, orientation: .up)
                 if let obs = req.results?.first as? VNDetectedObjectObservation, obs.confidence > 0.25 {
-                    req.inputObservation = obs
                     let b = obs.boundingBox
-                    box = CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height)
+                    let candidate = CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height)
+                    // Let the box adapt to the object growing, shrinking or moving, but not to a sudden
+                    // jump (which usually means it slid onto something else). A rejected frame keeps the
+                    // last good box as the tracker's input, so it can recover instead of drifting.
+                    if let last = lastObjectBox, !plausibleObjectChange(from: last, to: candidate) {
+                        objectRejects += 1
+                        streak = 0
+                        if objectRejects > 8 { lost = true } else { box = last; trackerConfidence = 0 }
+                    } else {
+                        objectRejects = 0
+                        req.inputObservation = obs
+                        lastObjectBox = candidate
+                        box = candidate
+                        streak += 1
+                        trackerConfidence = Double(obs.confidence)
+                    }
                 } else {
                     lost = true
                 }
@@ -274,20 +357,32 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         if lost { return Outcome(distance: nil, box: reticle, lost: true) }
 
         if let box {
+            if trackerConfidence == 0 { return Outcome(distance: nil, box: box) }   // hold focus this frame
             if lidar {
-                return Outcome(distance: sampleDepth(in: centralRegion(of: box), frame: frame), box: box)
+                return Outcome(distance: sampleDepth(in: centralRegion(of: box), frame: frame), box: box,
+                               confidence: 0.9 * rampUp())
             }
             let res = frame.camera.imageResolution
             let sizePx = (box.width * res.width * box.height * res.height).squareRoot()
-            return Outcome(distance: sizeDistance(sizePx: sizePx, frame: frame), box: box)
+            return Outcome(distance: sizeDistance(sizePx: sizePx, frame: frame), box: box,
+                           confidence: trackerConfidence * sizeFactor(sizePx) * rampUp())
         }
 
         // Nothing tapped yet: LiDAR can still read the centre, other phones can't.
         if lidar {
             let region = CGRect(x: 0.485, y: 0.48, width: 0.03, height: 0.04)
-            return Outcome(distance: sampleDepth(in: region, frame: frame), box: reticle)
+            return Outcome(distance: sampleDepth(in: region, frame: frame), box: reticle, confidence: 0.7)
         }
         return Outcome(distance: nil, box: reticle)
+    }
+
+    /// Between two detection cycles (about 70 ms) a real object cannot change size by more than
+    /// about 1.7x or move more than about 12 % of the picture.
+    private func plausibleObjectChange(from a: CGRect, to b: CGRect) -> Bool {
+        let areaA = max(a.width * a.height, 1e-6), areaB = b.width * b.height
+        let ratio = Double(areaB / areaA)
+        guard ratio > 0.58, ratio < 1.7 else { return false }
+        return hypot(b.midX - a.midX, b.midY - a.midY) < 0.12
     }
 
     // MARK: - Face, body, animal (found automatically)
@@ -295,26 +390,82 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
     private struct Candidate {
         var rawBox: CGRect     // normalised image coords, origin top-left, sensor orientation
         var sizePx: CGFloat    // the width used for the distance estimate
+        var usable = true      // false when the size would mislead (for example a turned head)
+        var confidence = 0.8   // detector confidence combined with size and pose, 0...1
     }
 
     private func measureDetected(_ frame: ARFrame, reticle: CGRect) -> Outcome {
         let candidates = detect(subjectQ, frame: frame)
-        let anchor = lockedPoint ?? CGPoint(x: 0.5, y: 0.5)
+        let anchor = lockedPoint ?? lastFaceCenter ?? CGPoint(x: 0.5, y: 0.5)
         func gap(_ r: CGRect) -> CGFloat { hypot(r.midX - anchor.x, r.midY - anchor.y) }
         let best = candidates.min { gap($0.rawBox) < gap($1.rawBox) }
 
         guard let best, !tracking || gap(best.rawBox) < 0.3 else {
             misses += 1
+            streak = 0
+            // Face mode: if the head is not visible, let the body carry the estimate (continuity).
+            if subjectQ == .face, let carried = bodyCarry(frame, anchor: anchor, reticle: reticle) { return carried }
             // Ride out a brief dropout before giving up on a followed subject (~1 s).
             return Outcome(distance: nil, box: reticle, lost: tracking && misses > 12)
         }
         misses = 0
+        streak += 1
         if tracking { lockedPoint = CGPoint(x: best.rawBox.midX, y: best.rawBox.midY) }
+        if subjectQ == .face {
+            lastFaceCenter = CGPoint(x: best.rawBox.midX, y: best.rawBox.midY)
+            lastFaceTime = frame.timestamp
+        }
+        // Keep following the subject, but hold focus rather than trust a misleading size.
+        // A head turned away is exactly where the body can take over.
+        guard best.usable else {
+            if subjectQ == .face, let carried = bodyCarry(frame, anchor: anchor, reticle: reticle) { return carried }
+            return Outcome(distance: nil, box: best.rawBox)
+        }
 
         let distance = lidar
             ? sampleDepth(in: centralRegion(of: best.rawBox), frame: frame)
             : sizeDistance(sizePx: best.sizePx, frame: frame)
-        return Outcome(distance: distance, box: best.rawBox)
+
+        if subjectQ == .face, let d = distance { learnBridge(faceDistance: Double(d), frame: frame, anchor: anchor) }
+        return Outcome(distance: distance, box: best.rawBox, confidence: best.confidence * rampUp())
+    }
+
+    // MARK: - Face to body continuity
+
+    /// Every few face detections, also measure the body next to the face and remember how the two
+    /// distance estimates relate (a ratio). That ratio is what lets the body stand in for the face
+    /// later while keeping the user's face calibration valid.
+    private func learnBridge(faceDistance: Double, frame: ARFrame, anchor: CGPoint) {
+        guard !lidar else { return }
+        faceCycles += 1
+        guard faceCycles % 8 == 1 else { return }
+        guard let body = nearestBody(frame, anchor: anchor), let bodyD = bodyDistance(body, frame: frame) else { return }
+        let ratio = faceDistance / Double(bodyD)
+        guard ratio > 0.4, ratio < 2.5 else { return }
+        bridgeRatio = bridgeRatio.map { 0.8 * $0 + 0.2 * ratio } ?? ratio
+    }
+
+    /// Face is missing or turned away: estimate from the nearest body, scaled by the learned ratio.
+    private func bodyCarry(_ frame: ARFrame, anchor: CGPoint, reticle: CGRect) -> Outcome? {
+        guard !lidar, let ratio = bridgeRatio, frame.timestamp - lastFaceTime < 4.0,
+              let body = nearestBody(frame, anchor: anchor), let bodyD = bodyDistance(body, frame: frame) else { return nil }
+        misses = max(0, misses - 1)     // the subject is still there, just not its face
+        // Less trusted than a face: it rests on a ratio, and fades the longer the face stays away.
+        let fade = max(0.4, 1.0 - (frame.timestamp - lastFaceTime) / 8.0)
+        return Outcome(distance: Float(Double(bodyD) * ratio), box: body.rawBox,
+                       confidence: body.confidence * 0.65 * fade, viaBody: true)
+    }
+
+    private func nearestBody(_ frame: ARFrame, anchor: CGPoint) -> Candidate? {
+        let bodies = detect(.body, frame: frame)
+        // The body belongs to the face if it is roughly below it, not just anywhere in the picture.
+        func score(_ r: CGRect) -> CGFloat { hypot((r.midX - anchor.x) * 1.5, max(0, anchor.y - r.midY) * 2 + abs(r.minY - anchor.y) * 0.3) }
+        guard let best = bodies.min(by: { score($0.rawBox) < score($1.rawBox) }), score(best.rawBox) < 0.35 else { return nil }
+        return best
+    }
+
+    private func bodyDistance(_ body: Candidate, frame: ARFrame) -> Float? {
+        sizeDistance(sizePx: body.sizePx, frame: frame, widthM: Self.storedWidth(for: .body) / 100.0)
     }
 
     private func detect(_ kind: Subject, frame: ARFrame) -> [Candidate] {
@@ -344,15 +495,22 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         case .face:
             let request = VNDetectFaceRectanglesRequest()
             try? handler.perform([request])
-            return (request.results ?? []).map {
-                Candidate(rawBox: raw($0.boundingBox), sizePx: $0.boundingBox.width * upright.width)
+            return (request.results ?? []).map { face -> Candidate in
+                var c = Candidate(rawBox: raw(face.boundingBox), sizePx: face.boundingBox.width * upright.width)
+                // A head turned more than about 25 degrees looks narrower, which reads as further away.
+                let yaw = abs(face.yaw?.doubleValue ?? 0)
+                c.usable = yaw < 0.45
+                c.confidence = Double(face.confidence) * sizeFactor(c.sizePx) * (1.0 - 0.6 * min(1.0, yaw / 0.45))
+                return c
             }
 
         case .animal:
             let request = VNRecognizeAnimalsRequest()
             try? handler.perform([request])
-            return (request.results ?? []).map {
-                Candidate(rawBox: raw($0.boundingBox), sizePx: $0.boundingBox.width * upright.width)
+            return (request.results ?? []).map { animal -> Candidate in
+                var c = Candidate(rawBox: raw(animal.boundingBox), sizePx: animal.boundingBox.width * upright.width)
+                c.confidence = Double(animal.confidence) * sizeFactor(c.sizePx)
+                return c
             }
 
         case .body:
@@ -371,7 +529,9 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
                 let xs = visible.map { $0.x }, ys = visible.map { $0.y }
                 guard let x0 = xs.min(), let x1 = xs.max(), let y0 = ys.min(), let y1 = ys.max() else { continue }
                 let box = CGRect(x: x0, y: y0, width: max(x1 - x0, 0.02), height: max(y1 - y0, 0.02))
-                out.append(Candidate(rawBox: raw(box), sizePx: shoulderPx))
+                var c = Candidate(rawBox: raw(box), sizePx: shoulderPx)
+                c.confidence = Double(min(left.confidence, right.confidence)) * sizeFactor(shoulderPx)
+                out.append(c)
             }
             return out
 
@@ -383,10 +543,10 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
     // MARK: - Distance
 
     /// Pinhole model: distance = focal length (px) x real width / width in pixels.
-    private func sizeDistance(sizePx: CGFloat, frame: ARFrame) -> Float? {
+    private func sizeDistance(sizePx: CGFloat, frame: ARFrame, widthM override: Double? = nil) -> Float? {
         guard sizePx > 4 else { return nil }
-        let focalPx = Double(frame.camera.intrinsics[0][0])
-        let metres = focalPx * widthM / Double(sizePx)
+        let focalPx = Double(frame.camera.intrinsics[0][0])   // the camera's own intrinsics, in pixels
+        let metres = focalPx * (override ?? widthM) / Double(sizePx)
         return (metres >= 0.15 && metres <= 50) ? Float(metres) : nil
     }
 

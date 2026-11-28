@@ -1,18 +1,28 @@
-# BMPCC AF: LiDAR continuous autofocus for the Blackmagic Pocket Cinema Camera 4K
+# BMPCC AF: continuous autofocus for the Blackmagic Pocket Cinema Camera 4K
 
-An iPhone Pro app that measures the distance to your subject with LiDAR and drives the focus of an
-electronic lens on your BMPCC 4K over Bluetooth, continuously.
+An iPhone app that estimates the distance to your subject and drives the focus of an electronic lens
+on your BMPCC 4K over Bluetooth, continuously. With a LiDAR iPhone Pro it measures the distance.
+**Without LiDAR (for example iPhone 14) it estimates it** from how big the subject looks, using the
+camera's own focal length and a width you calibrate. Estimates are always shown as estimates.
 
-**Status: first draft, written without being compiled or run on a device.** Expect a round of
-build fixes and tuning. The protocol encoding and the calibration maths are checked by unit tests.
+**Status:** it works in field tests (face to about 3 m, object to about 3 m). The newest changes (the
+predictive focus engine, per-mode calibration distances, swipe-to-hide) have been checked in a
+Python simulation and by unit tests, but **not yet compiled or run on a device.** Read
+`CONTINUATION.md` for exactly what is and is not verified, and what to test on the camera.
 
 ## How it works
 
 ```
-LiDAR depth ─▶ subject tracking (tap to lock) ─▶ distance
-   ─▶ low-pass filter ─▶ calibration map (distance → lens focus value)
-   ─▶ speed limiter ─▶ Blackmagic Bluetooth "Lens / Focus" command ─▶ camera
+Vision detection (face/body/animal) or tap-to-track (object)   ← expensive, ~20 Hz
+   ─▶ distance reading + confidence (LiDAR depth, or size ÷ focal length)
+   ─▶ FocusEngine: outlier gate, adaptive smoothing, velocity, conservative prediction   ← cheap maths
+   ─▶ FocusMap for the current mode (distance → lens focus, monotone curve)
+   ─▶ FocusDriver: dead zone, speed limit, 0…1 clamp ─▶ Bluetooth "Lens / Focus" ─▶ camera
 ```
+
+- `FocusEngine.swift`: the engine, the output driver, the calibration steadiness gate and the
+  estimate formatting. No allocation per reading.
+- `CalibrationPlan.swift`: the near/middle/far distances the wizard asks for, one set per mode.
 
 - `DepthTracker.swift`: ARKit scene depth plus Vision object tracking. Tap the picture to follow a
   subject; otherwise it measures the screen centre.
@@ -20,6 +30,26 @@ LiDAR depth ─▶ subject tracking (tap to lock) ─▶ distance
 - `FocusController.swift`: smoothing, focus-speed limit (so pulls look like a focus puller, not a
   twitch), and phone-to-sensor offset.
 - `BMDCamera.swift` / `BMDProtocol.swift`: Bluetooth link and Blackmagic Camera Control packets.
+
+## Steadiness, safety checks and backup
+
+- **Outlier gate + dead zone:** wild single readings are ignored (three in a row means the subject
+  really moved), and the lens ignores tiny changes (Calibrate, "Ignore small changes") so it stops
+  hunting on a still subject. The old median filter is still available: Calibrate, Focus engine,
+  turn "Use the new engine" off.
+- **Prediction is conservative:** about 0.1 s ahead, capped, only when tracking is confident, off
+  when the subject is lost or outside your calibrated range, and corrected by every new reading.
+  Calibrate, Focus engine, "Anticipate movement" turns it off.
+- **Your saved settings are never replaced:** smoothing, max focus speed, dead zone and the
+  phone-to-sensor offset keep their saved values and keys. The engine uses them as they are.
+- **Turned heads:** in Face mode, if the head is turned more than about 25 degrees the face looks
+  narrower and would read as further away, so the app holds focus instead of trusting that reading.
+- **Mark checks:** Calibrate and the guided calibration warn if marks are backwards (a nearer mark
+  that focuses further away) or all at similar distances.
+- **Heat and battery:** the top bar warns when the phone is hot or the battery is low, and tracking
+  slows down when the phone gets hot.
+- **Backup:** Calibrate, Backup copies every lens setup and mark to the clipboard as text, and
+  restores them from it. Do this before reinstalling the app or changing phones.
 
 ## Guided calibration
 
@@ -29,16 +59,27 @@ guided calibration**. A panel appears over the bottom of the picture and walks y
 1. **Check your setup:** camera connected, which mode you are following, lens setup (it warns if the
    camera's zoom reading doesn't match the active setup) and any marks already saved.
 2. **Test the lens:** drag the focus slider and confirm the lens really moves.
-3. **Mark sharp at 0.6, 1, 2 and 3.5 m:** the app shows what the phone measures against your tape
-   measure, with fine focus buttons. On phones without LiDAR, a button can correct the assumed
-   size so the reading matches before your first mark. Skip any distance you have no room for.
-4. **Done:** shows your marks and turns on autofocus.
+3. **Near, middle and far marks.** Each mode has its own recommended distances (Face 0.8 / 1.8 /
+   3.5 m, Body 1.5 / 3 / 5 m, Animal 1 / 2.5 / 4 m, Object 1 / 2.5 / 5 m). You can change them in
+   step 1 or on the mark screen; they are saved for that mode only. Put the subject at the
+   requested distance, focus by eye, and tap **Confirm**. The button only works when the reading
+   has been steady and confident for about a second; otherwise it tells you to hold still. The mark
+   records the steady median reading, not one frame. A rejected try never touches other marks, and
+   you can redo any single mark from the last screen.
+4. **Done:** shows your marks (with the tape distance you confirmed), the range they cover, and
+   turns on autofocus.
+
+Between your marks the focus follows a smooth curve through them. A little beyond the nearest or
+furthest mark it extrapolates (25 % at most), then holds, and the top bar says so.
 
 ## Tracking modes
 
 Pick what to follow with the Face / Body / Animal / Object switch above the buttons.
 
-- **Face:** finds faces automatically. Distance from face size (or LiDAR).
+- **Face:** finds faces automatically. Distance from face size (or LiDAR). If the head turns away
+  or the face is lost for a moment, the nearest body takes over (scaled by how the face and body
+  estimates compared while both were visible), the top bar says "following the body", and its
+  confidence is lower. Eye tracking is not implemented.
 - **Body:** finds people by their pose and measures shoulder width, so it works when the face is
   turned away. Keep both shoulders in view; turning sideways makes the person read further away.
 - **Animal:** finds cats and dogs automatically (an Apple Vision limit; other animals are not
@@ -147,7 +188,15 @@ packet layout against those references.
 
 ## Tests
 
-In Xcode: Product → Test (⌘U). They cover packet encoding/parsing and calibration interpolation.
+In Xcode: Product → Test (⌘U). They cover packet encoding/parsing, calibration interpolation and
+extrapolation, the engine (including the adaptive smoothing, outliers, lost subjects, dropped and
+irregular timestamps), driver safety (never faster than the max speed, never outside 0…1, ignores
+NaN), the calibration steadiness gate, per-mode calibration plans and marks, safe migration of
+saved marks, and that your saved settings are not replaced by defaults.
+
+The engine maths also exists as a Python reference in `tools/simulation/`, with a scenario simulator
+(`docs/SIMULATION_OUTPUT.txt` has its results). `python3 mirror_tests.py` there runs without Xcode.
+A simulation does not prove real-world autofocus performance.
 
 ## Building without a Mac (GitHub Actions + Sideloadly on Windows)
 

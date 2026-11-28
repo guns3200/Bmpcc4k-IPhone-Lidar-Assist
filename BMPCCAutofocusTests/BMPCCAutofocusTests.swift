@@ -110,3 +110,484 @@ final class SubjectCalibrationTests: XCTestCase {
         XCTAssertTrue(lib.active.map(for: "body").points.isEmpty)
     }
 }
+
+final class MarkCheckTests: XCTestCase {
+    func testGoodMarksHaveNoProblems() {
+        var map = FocusMap()
+        map.add(distance: 0.6, focus: 0.20)
+        map.add(distance: 1.0, focus: 0.35)
+        map.add(distance: 2.0, focus: 0.50)
+        XCTAssertTrue(map.problems().isEmpty)
+    }
+
+    func testBackwardsMarkIsFlagged() {
+        var map = FocusMap()
+        map.add(distance: 1.0, focus: 0.60)   // nearer, but focuses further than the 2 m mark
+        map.add(distance: 2.0, focus: 0.40)
+        XCTAssertFalse(map.problems().isEmpty)
+    }
+
+    func testClusteredMarksAreFlagged() {
+        var map = FocusMap()
+        map.add(distance: 1.0, focus: 0.30)
+        map.add(distance: 1.2, focus: 0.34)
+        XCTAssertFalse(map.problems().isEmpty)
+    }
+}
+
+// MARK: - Focus map: PCHIP, extrapolation, metadata
+
+final class FocusMapCurveTests: XCTestCase {
+    private func threePointMap() -> FocusMap {
+        var m = FocusMap()
+        m.add(distance: 0.8, focus: 0.20)
+        m.add(distance: 1.8, focus: 0.55)
+        m.add(distance: 3.5, focus: 0.70)
+        return m
+    }
+
+    func testCurvePassesThroughEveryMark() {
+        let m = threePointMap()
+        for p in m.points { XCTAssertEqual(m.focus(forInverseDistance: p.inverse)!, p.focus, accuracy: 1e-9) }
+    }
+
+    func testCurveIsMonotoneBetweenMarks() {
+        let m = threePointMap()
+        var previous = Double.infinity
+        var x = 1.0 / 3.5                      // far end; a larger 1/d means nearer, which has LOWER focus
+        while x <= 1.0 / 0.8 {
+            let f = m.focus(forInverseDistance: x)!
+            XCTAssertLessThanOrEqual(f, previous + 1e-12, "focus must never go backwards between marks")
+            previous = f
+            x += 0.01
+        }
+    }
+
+    func testTwoPointsAreStillALine() {
+        var m = FocusMap()
+        m.add(distance: 1, focus: 0.2); m.add(distance: 4, focus: 0.8)
+        let t = (0.5 - 0.25) / (1.0 - 0.25)
+        XCTAssertEqual(m.focus(forDistance: 2)!, 0.8 + t * (0.2 - 0.8), accuracy: 1e-9)
+    }
+
+    func testExtrapolationIsLimitedThenHolds() {
+        let m = threePointMap()
+        let atEdge = m.focus(forDistance: 3.5)!
+        let inMargin = m.focus(forDistance: 3.5 * 1.2)!     // 20 % past the far mark
+        let wayOut = m.focus(forDistance: 3.5 * 3)!
+        let atLimit = m.focus(forDistance: 3.5 * 1.25)!
+        XCTAssertGreaterThan(inMargin, atEdge)              // still extrapolating
+        XCTAssertEqual(wayOut, atLimit, accuracy: 1e-9)     // then held
+    }
+
+    func testOutsideFraction() {
+        let m = threePointMap()
+        XCTAssertEqual(m.outsideFraction(forInverse: 1 / 2.0), 0, accuracy: 1e-12)
+        XCTAssertEqual(m.outsideFraction(forInverse: 1 / (3.5 * 1.2)), 0.2, accuracy: 1e-9)   // further than far mark
+        XCTAssertEqual(m.outsideFraction(forInverse: 1 / (0.8 * 0.8)), 0.2, accuracy: 1e-9)   // nearer than near mark
+    }
+
+    func testRetryReplacesOnlyThatPoint() {
+        var m = threePointMap()
+        m.add(distance: 1.8, focus: 0.50, confirmed: 1.8, quality: 0.9)   // retry the middle mark
+        XCTAssertEqual(m.points.count, 3)
+        XCTAssertEqual(m.points.first { abs($0.distance - 1.8) < 0.01 }!.focus, 0.50, accuracy: 1e-9)
+        XCTAssertEqual(m.points.first { abs($0.distance - 0.8) < 0.01 }!.focus, 0.20, accuracy: 1e-9)
+        XCTAssertEqual(m.points.first { abs($0.distance - 3.5) < 0.01 }!.focus, 0.70, accuracy: 1e-9)
+    }
+
+    func testConfirmedDistanceMapsReadingsToTapeMeasure() {
+        var m = FocusMap()
+        m.add(distance: 1.1, focus: 0.2, confirmed: 1.0)    // phone read 1.1 m when the tape said 1.0 m
+        m.add(distance: 2.2, focus: 0.5, confirmed: 2.0)
+        XCTAssertEqual(m.confirmedDistance(forReading: 1.65)!, 1.5, accuracy: 0.1)
+        var plain = FocusMap(); plain.add(distance: 1, focus: 0.2); plain.add(distance: 2, focus: 0.5)
+        XCTAssertNil(plain.confirmedDistance(forReading: 1.5))   // nothing confirmed, nothing invented
+    }
+
+    func testBadNumbersAreRejected() {
+        var m = FocusMap()
+        m.add(distance: .nan, focus: 0.5); m.add(distance: 1, focus: .infinity)
+        XCTAssertTrue(m.points.isEmpty)
+        m.add(distance: 1, focus: 0.3); m.add(distance: 2, focus: 0.5)
+        XCTAssertNotNil(m.focus(forInverseDistance: .nan))      // does not crash, returns something safe
+    }
+}
+
+// MARK: - Engine
+
+final class FocusEngineTests: XCTestCase {
+    private func engine(tau: Double = 0.15, lead: Double = 0.10) -> FocusEngine {
+        var p = EngineParams(); p.tau = tau; p.lead = lead
+        return FocusEngine(params: p)
+    }
+
+    func testStationarySubjectSettlesAndHasNoVelocity() {
+        var e = engine()
+        var t = 0.0
+        for _ in 0..<200 { t += 0.05; e.update(time: t, z: 0.5, confidence: 0.9, slope: 0.5) }
+        XCTAssertEqual(e.x, 0.5, accuracy: 1e-3)
+        XCTAssertEqual(e.v, 0, accuracy: 1e-3)
+        XCTAssertEqual(e.trend, .still)
+    }
+
+    func testAdaptiveSmoothingActuallyAdapts() {
+        // The first simulation never exercised this. Prove the formula runs and goes the right way.
+        var still = engine(), moving = engine()
+        var t = 0.0
+        for i in 0..<120 {
+            t += 0.05
+            still.update(time: t, z: 0.5, confidence: 0.9, slope: 0.5)
+            moving.update(time: t, z: 0.4 + 0.004 * Double(i), confidence: 0.9, slope: 0.5)
+        }
+        XCTAssertGreaterThan(still.lastTau, 0.45)                       // calm when still (stillTau 0.5)
+        XCTAssertLessThan(moving.lastTau, still.lastTau - 0.1)          // quicker when moving
+        XCTAssertGreaterThanOrEqual(moving.lastTau, 0.15 - 1e-9)        // never below the user's setting
+        XCTAssertGreaterThan(still.lastStillness, moving.lastStillness)
+    }
+
+    func testSingleSpikeIsIgnoredButRealJumpIsReacquired() {
+        var e = engine()
+        var t = 0.0
+        for _ in 0..<40 { t += 0.05; e.update(time: t, z: 0.5, confidence: 0.9, slope: 0.5) }
+        t += 0.05; e.update(time: t, z: 1.5, confidence: 0.9, slope: 0.5)           // one wild reading
+        XCTAssertEqual(e.x, 0.5, accuracy: 0.05)
+        for _ in 0..<4 { t += 0.05; e.update(time: t, z: 1.5, confidence: 0.9, slope: 0.5) }   // it stays there
+        XCTAssertEqual(e.x, 1.5, accuracy: 0.2)
+    }
+
+    func testLowConfidenceReadingsAreIgnored() {
+        var e = engine()
+        var t = 0.0
+        for _ in 0..<40 { t += 0.05; e.update(time: t, z: 0.5, confidence: 0.9, slope: 0.5) }
+        for _ in 0..<10 { t += 0.05; e.update(time: t, z: 0.9, confidence: 0.1, slope: 0.5) }
+        XCTAssertEqual(e.x, 0.5, accuracy: 0.05)
+        XCTAssertEqual(e.state, .coasting)
+    }
+
+    func testLostSubjectStopsPredictingAndReportsLost() {
+        var e = engine()
+        var t = 0.0
+        for i in 0..<60 { t += 0.05; e.update(time: t, z: 0.4 + 0.01 * Double(i), confidence: 0.9, slope: 0.5) }
+        for _ in 0..<50 { t += 0.05; e.update(time: t, z: nil, confidence: 0, slope: 0.5) }
+        XCTAssertEqual(e.state, .lost)
+        let out = e.output(t)!
+        XCTAssertEqual(out.target, out.smoothed, accuracy: 1e-9)       // no prediction when lost
+        XCTAssertLessThan(abs(e.v), 0.05)                              // velocity has decayed
+    }
+
+    func testPredictionIsCappedAndCanBeSwitchedOff() {
+        var on = engine(lead: 0.10), off = engine(lead: 0)
+        var t = 0.0
+        for i in 0..<80 {
+            t += 0.05
+            let z = 0.4 + 0.02 * Double(i)         // approaching quickly
+            on.update(time: t, z: z, confidence: 0.95, slope: 0.5)
+            off.update(time: t, z: z, confidence: 0.95, slope: 0.5)
+        }
+        let a = on.output(t)!, b = off.output(t)!
+        XCTAssertEqual(b.target, b.smoothed, accuracy: 1e-12)
+        XCTAssertGreaterThan(a.target, a.smoothed)                      // anticipates an approach
+        XCTAssertLessThanOrEqual(a.target - a.smoothed, 0.15 * a.smoothed + 1e-9)
+        on.predictionEnabled = false
+        XCTAssertEqual(on.output(t)!.target, on.output(t)!.smoothed, accuracy: 1e-12)
+    }
+
+    func testIrregularTimestampsAndDuplicatesDoNotBlowUp() {
+        var e = engine()
+        var t = 0.0
+        let gaps = [0.03, 0.2, 0.0, 0.0, 0.4, 0.05, 1.5, 0.02, 0.07]
+        for g in gaps + gaps + gaps {
+            t += g
+            e.update(time: t, z: 0.5, confidence: 0.9, slope: 0.5)
+            XCTAssertTrue(e.x.isFinite && e.v.isFinite)
+        }
+        XCTAssertEqual(e.x, 0.5, accuracy: 0.05)
+    }
+
+    func testNonFiniteInputIsIgnored() {
+        var e = engine()
+        e.update(time: 0, z: 0.5, confidence: 0.9, slope: 0.5)
+        e.update(time: 0.05, z: .nan, confidence: 0.9, slope: 0.5)
+        e.update(time: 0.1, z: .infinity, confidence: 0.9, slope: 0.5)
+        e.update(time: 0.15, z: -3, confidence: 0.9, slope: 0.5)
+        XCTAssertTrue(e.x.isFinite)
+        XCTAssertEqual(e.x, 0.5, accuracy: 0.05)
+    }
+
+    func testApproachAndRetreatAreClassified() {
+        var a = engine(), r = engine()
+        var t = 0.0
+        for i in 0..<100 {
+            t += 0.05
+            a.update(time: t, z: 0.3 + 0.01 * Double(i), confidence: 0.9, slope: 0.5)    // diopters up = nearer
+            r.update(time: t, z: 1.3 - 0.01 * Double(i), confidence: 0.9, slope: 0.5)
+        }
+        XCTAssertTrue([.approaching, .accelerating, .decelerating].contains(a.trend))
+        XCTAssertLessThan(a.radialSpeed, 0)
+        XCTAssertGreaterThan(r.radialSpeed, 0)
+    }
+
+    func testPhoneMotionFeedForwardTracksAMovingRig() {
+        // Static subject, the rig walks forward at 0.5 m/s. With the ARKit rate fed in, the engine
+        // follows with less lag than the readings alone give it.
+        var plain = engine(), ego = engine()
+        var t = 0.0
+        var lagPlain = 0.0, lagEgo = 0.0
+        for i in 0..<100 {
+            t += 0.05
+            let d = 4.0 - 0.5 * t
+            let x = 1.0 / d
+            plain.update(time: t, z: x, confidence: 0.9, slope: 0.5)
+            ego.update(time: t, z: x, confidence: 0.9, slope: 0.5, egoRate: 0.5 * x * x)
+            if i > 40 { lagPlain += abs(plain.x - x); lagEgo += abs(ego.x - x) }
+        }
+        XCTAssertLessThanOrEqual(lagEgo, lagPlain)
+    }
+}
+
+// MARK: - Driver safety
+
+final class FocusDriverTests: XCTestCase {
+    func testNeverExceedsMaxSpeed() {
+        var d = FocusDriver(start: 0.2)
+        var last = d.command
+        for _ in 0..<200 {
+            let c = d.step(target: 0.9, dt: 0.05, maxSpeed: 0.20, deadZone: 0.004)
+            XCTAssertLessThanOrEqual(abs(c - last), 0.20 * 0.05 + 1e-12)
+            last = c
+        }
+        XCTAssertEqual(d.command, 0.9, accuracy: 0.01)
+    }
+
+    func testStaysInsideZeroToOneAndIgnoresGarbage() {
+        var d = FocusDriver(start: 0.99)
+        for _ in 0..<100 { d.step(target: 5, dt: 0.05, maxSpeed: 3, deadZone: 0.004) }
+        XCTAssertLessThanOrEqual(d.command, 1)
+        let before = d.command
+        d.step(target: .nan, dt: 0.05, maxSpeed: 3, deadZone: 0.004)
+        d.step(target: 0.5, dt: 0, maxSpeed: 3, deadZone: 0.004)
+        d.step(target: 0.5, dt: 0.05, maxSpeed: 0, deadZone: 0.004)
+        XCTAssertEqual(d.command, before, accuracy: 1e-12)
+    }
+
+    func testDeadZoneKeepsAStillLensStill() {
+        var d = FocusDriver(start: 0.5)
+        for _ in 0..<100 { d.step(target: 0.5 + 0.003, dt: 0.05, maxSpeed: 0.2, deadZone: 0.004) }
+        XCTAssertEqual(d.command, 0.5, accuracy: 1e-12)
+    }
+}
+
+// MARK: - Calibration steadiness gate
+
+final class StabilityMonitorTests: XCTestCase {
+    private func feed(_ m: inout StabilityMonitor, seconds: Double, hz: Double = 20,
+                      x: (Double) -> Double, conf: Double = 0.9) -> Double {
+        var t = 0.0
+        while t < seconds { m.add(time: t, inverse: x(t), confidence: conf); t += 1 / hz }
+        return t
+    }
+
+    func testSteadySubjectIsAcceptedWithTheMedianDistance() {
+        var m = StabilityMonitor()
+        var seed = 7.0
+        let end = feed(&m, seconds: 2) { _ in seed = (seed * 9301 + 49297).truncatingRemainder(dividingBy: 233280); return (1 / 1.8) * (1 + 0.01 * (seed / 233280 - 0.5)) }
+        let r = m.assess(now: end)
+        XCTAssertEqual(r.verdict, .ok)
+        XCTAssertEqual(r.distance!, 1.8, accuracy: 0.03)
+    }
+
+    func testWalkingSubjectIsRejected() {
+        var m = StabilityMonitor()
+        let end = feed(&m, seconds: 2) { t in 1.0 / (1.5 + 0.4 * t) }          // 0.4 m/s
+        XCTAssertNotEqual(m.assess(now: end).verdict, .ok)
+    }
+
+    func testJumpyReadingsAreRejected() {
+        var m = StabilityMonitor()
+        var flip = false
+        let end = feed(&m, seconds: 2) { _ in flip.toggle(); return flip ? 1 / 1.4 : 1 / 2.2 }
+        XCTAssertEqual(m.assess(now: end).verdict, .unstable)
+    }
+
+    func testLowConfidenceIsRejectedWithAClearReason() {
+        var m = StabilityMonitor()
+        let end = feed(&m, seconds: 2, x: { _ in 1 / 1.8 }, conf: 0.3)
+        let r = m.assess(now: end)
+        XCTAssertEqual(r.verdict, .lowConfidence)
+        XCTAssertFalse(r.advice.isEmpty)
+    }
+
+    func testStaleOrMissingReadingsMeanNoSubject() {
+        var m = StabilityMonitor()
+        XCTAssertEqual(m.assess(now: 10).verdict, .noSubject)
+        let end = feed(&m, seconds: 2, x: { _ in 1 / 1.8 })
+        XCTAssertEqual(m.assess(now: end + 1.0).verdict, .noSubject)
+    }
+
+    func testNeedsEnoughSamples() {
+        var m = StabilityMonitor()
+        for i in 0..<4 { m.add(time: Double(i) * 0.05, inverse: 0.5, confidence: 0.9) }
+        XCTAssertEqual(m.assess(now: 0.2).verdict, .collecting)
+    }
+}
+
+// MARK: - Per-mode calibration plans and data
+
+final class CalibrationPlanTests: XCTestCase {
+    private func freshDefaults() -> UserDefaults {
+        let name = "test.\(UUID().uuidString)"
+        let d = UserDefaults(suiteName: name)!
+        d.removePersistentDomain(forName: name)
+        return d
+    }
+
+    func testRecommendedDefaultsPerMode() {
+        XCTAssertEqual(CalibrationPlan.defaults(for: .face).distances, [0.8, 1.8, 3.5])
+        XCTAssertEqual(CalibrationPlan.defaults(for: .body).distances, [1.5, 3.0, 5.0])
+        XCTAssertEqual(CalibrationPlan.defaults(for: .animal).distances, [1.0, 2.5, 4.0])
+        XCTAssertEqual(CalibrationPlan.defaults(for: .object).distances, [1.0, 2.5, 5.0])
+        XCTAssertEqual(CalibrationPlan.defaults(for: .object).near, 1.0)       // no longer 0.6 m
+    }
+
+    func testEditingOneModeLeavesTheOthersAlone() {
+        let d = freshDefaults()
+        var object = CalibrationPlanStore.load(.object, defaults: d)
+        object.set(0, to: 1.5)
+        CalibrationPlanStore.save(object, for: .object, defaults: d)
+        XCTAssertEqual(CalibrationPlanStore.load(.object, defaults: d).near, 1.5)
+        XCTAssertEqual(CalibrationPlanStore.load(.face, defaults: d), .defaults(for: .face))
+        XCTAssertEqual(CalibrationPlanStore.load(.body, defaults: d), .defaults(for: .body))
+        XCTAssertEqual(CalibrationPlanStore.load(.animal, defaults: d), .defaults(for: .animal))
+    }
+
+    func testResetReturnsOnlyThatModeToDefaults() {
+        let d = freshDefaults()
+        var face = CalibrationPlan.defaults(for: .face); face.set(2, to: 4.5)
+        var body = CalibrationPlan.defaults(for: .body); body.set(0, to: 2.0)
+        CalibrationPlanStore.save(face, for: .face, defaults: d)
+        CalibrationPlanStore.save(body, for: .body, defaults: d)
+        CalibrationPlanStore.reset(.face, defaults: d)
+        XCTAssertEqual(CalibrationPlanStore.load(.face, defaults: d), .defaults(for: .face))
+        XCTAssertEqual(CalibrationPlanStore.load(.body, defaults: d).near, 2.0)
+    }
+
+    func testEditsKeepOrderAndSpacing() {
+        var p = CalibrationPlan.defaults(for: .face)
+        p.set(0, to: 3.0)                       // pushing near out past middle drags the others out
+        XCTAssertTrue(p.isValid)
+        XCTAssertGreaterThan(p.middle, p.near)
+        XCTAssertGreaterThan(p.far, p.middle)
+        p.set(0, to: 0.01)                      // clamped to the limit
+        XCTAssertEqual(p.near, CalibrationPlan.limits.lowerBound, accuracy: 1e-9)
+    }
+
+    func testInvalidStoredPlanFallsBackToDefaults() {
+        let d = freshDefaults()
+        let bad = ["face": CalibrationPlan(near: 3, middle: 2, far: 1)]
+        d.set(try! JSONEncoder().encode(bad), forKey: CalibrationPlanStore.key)
+        XCTAssertEqual(CalibrationPlanStore.load(.face, defaults: d), .defaults(for: .face))
+    }
+
+    func testEachModeKeepsItsOwnMarksAndCurveWhileMarkingAnother() {
+        var lib = ProfileLibrary()
+        for (i, d) in CalibrationPlan.defaults(for: .face).distances.enumerated() {
+            lib.updateActive(subject: "face") { $0.add(distance: d, focus: 0.2 + 0.2 * Double(i), confirmed: d, quality: 0.9) }
+        }
+        let faceBefore = lib.active.map(for: "face")
+        for (i, d) in CalibrationPlan.defaults(for: .object).distances.enumerated() {
+            lib.updateActive(subject: "object") { $0.add(distance: d, focus: 0.3 + 0.1 * Double(i), confirmed: d) }
+        }
+        XCTAssertEqual(lib.active.map(for: "face"), faceBefore)                          // untouched
+        XCTAssertEqual(lib.active.map(for: "object").points.count, 3)
+        XCTAssertTrue(lib.active.map(for: "body").points.isEmpty)
+        XCTAssertTrue(lib.active.map(for: "animal").points.isEmpty)
+        let fx = 1 / 1.8
+        XCTAssertNotEqual(lib.active.map(for: "face").focus(forInverseDistance: fx),
+                          lib.active.map(for: "object").focus(forInverseDistance: fx))   // separate curves
+    }
+}
+
+// MARK: - Migration and saved settings
+
+final class MigrationTests: XCTestCase {
+    private func freshDefaults() -> UserDefaults {
+        let name = "test.\(UUID().uuidString)"
+        let d = UserDefaults(suiteName: name)!
+        d.removePersistentDomain(forName: name)
+        return d
+    }
+
+    func testMarksSavedByTheOldVersionLoadUnchangedAndAreBackedUp() throws {
+        let id = UUID().uuidString, pid = UUID().uuidString
+        let json = """
+        {"profiles":[{"id":"\(id)","name":"Old","map":{"points":[
+          {"id":"\(pid)","distance":1.5,"focus":0.4}]},
+          "otherMaps":{"body":{"points":[{"id":"\(UUID().uuidString)","distance":3,"focus":0.6}]}}}],"activeID":"\(id)"}
+        """
+        let d = freshDefaults()
+        d.set(Data(json.utf8), forKey: ProfileStore.key)
+        let lib = ProfileStore.load(defaults: d)
+        XCTAssertEqual(lib.active.map.points.count, 1)
+        XCTAssertEqual(lib.active.map.points[0].focus, 0.4, accuracy: 1e-12)
+        XCTAssertNil(lib.active.map.points[0].confirmed)
+        XCTAssertEqual(lib.active.map(for: "body").points.count, 1)
+        XCTAssertEqual(d.data(forKey: ProfileStore.backupKey), Data(json.utf8))      // verbatim copy kept
+    }
+
+    func testBackupIsTakenOnceAndNotOverwritten() {
+        let d = freshDefaults()
+        var lib = ProfileLibrary()
+        lib.updateActive { $0.add(distance: 1, focus: 0.3) }
+        ProfileStore.save(lib, defaults: d)
+        _ = ProfileStore.load(defaults: d)
+        let first = d.data(forKey: ProfileStore.backupKey)
+        lib.updateActive { $0.add(distance: 2, focus: 0.5) }
+        ProfileStore.save(lib, defaults: d)
+        _ = ProfileStore.load(defaults: d)
+        XCTAssertNotNil(first)
+        XCTAssertEqual(d.data(forKey: ProfileStore.backupKey), first)
+    }
+
+    func testUnreadableMarksAreParkedNotErased() {
+        let d = freshDefaults()
+        let junk = Data("not json".utf8)
+        d.set(junk, forKey: ProfileStore.key)
+        _ = ProfileStore.load(defaults: d)
+        XCTAssertEqual(d.data(forKey: ProfileStore.rescueKey), junk)
+    }
+
+    func testNewMarkMetadataRoundTrips() throws {
+        var lib = ProfileLibrary()
+        lib.updateActive(subject: "object") { $0.add(distance: 1.1, focus: 0.3, confirmed: 1.0, quality: 0.8) }
+        let back = try JSONDecoder().decode(ProfileLibrary.self, from: JSONEncoder().encode(lib))
+        XCTAssertEqual(back, lib)
+        XCTAssertEqual(back.active.map(for: "object").points[0].confirmed, 1.0)
+    }
+
+    func testSavedRuntimeSettingsAreNeverReplacedBySourceDefaults() {
+        let ud = UserDefaults.standard
+        let keys = ["settings.smoothing", "settings.maxSpeed", "settings.offsetCm"]
+        let saved = keys.map { ud.object(forKey: $0) }
+        defer { for (k, v) in zip(keys, saved) { if let v { ud.set(v, forKey: k) } else { ud.removeObject(forKey: k) } } }
+        ud.set(0.15, forKey: "settings.smoothing")
+        ud.set(0.20, forKey: "settings.maxSpeed")
+        ud.set(20.0, forKey: "settings.offsetCm")
+        XCTAssertEqual(Settings.load("smoothing", default: 0.25), 0.15)
+        XCTAssertEqual(Settings.load("maxSpeed", default: 0.8), 0.20)
+        XCTAssertEqual(Settings.load("offsetCm", default: 0), 20)
+        XCTAssertEqual(ud.double(forKey: "settings.smoothing"), 0.15)       // reading did not rewrite them
+    }
+}
+
+final class EstimateFormatTests: XCTestCase {
+    func testDistancesAreRoundedSoTheyDoNotClaimFalsePrecision() {
+        XCTAssertEqual(EstimateFormat.rounded(0.83), 0.85, accuracy: 1e-9)
+        XCTAssertEqual(EstimateFormat.rounded(1.83), 1.8, accuracy: 1e-9)
+        XCTAssertEqual(EstimateFormat.rounded(3.4), 3.5, accuracy: 1e-9)
+        XCTAssertEqual(EstimateFormat.rounded(7.3), 7.5, accuracy: 1e-9)
+        XCTAssertTrue(EstimateFormat.text(1.83).hasPrefix("≈"))
+        XCTAssertEqual(EstimateFormat.reliability(0.9), "good")
+        XCTAssertEqual(EstimateFormat.reliability(0.2), "low")
+    }
+}
