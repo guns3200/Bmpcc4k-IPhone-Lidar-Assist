@@ -191,7 +191,25 @@ struct CameraSheet: View {
                 if camera.state == .connected {
                     Section("Connected") {
                         Text(camera.connectedName ?? "Blackmagic camera")
+                        LabeledContent("Focus write", value: camera.lastWriteStatus)
+                        LabeledContent("Write mode", value: camera.selectedWriteMode)
+                        LabeledContent("Commands sent", value: "\(camera.writeCount)")
+                        LabeledContent("State packets", value: "\(camera.notificationCount)")
+                        LabeledContent("Focus updates", value: "\(camera.focusUpdateCount)")
+                        LabeledContent("Camera focus", value: camera.reportedFocus.map { String(format: "%.3f", $0) } ?? "Not reported")
+                        LabeledContent("Reported zoom", value: camera.reportedZoomMM.map { "\($0) mm" } ?? "Not reported")
+                        Text("Firmware version is not exposed by this Bluetooth service. The app uses the characteristic capabilities reported by the camera and does not guess firmware-specific command formats.")
+                            .font(.footnote).foregroundStyle(.secondary)
                         Button("Disconnect", role: .destructive) { camera.disconnect() }
+                    }
+                    Section("Connection log") {
+                        if camera.diagnosticLines.isEmpty {
+                            Text("No diagnostic events yet").foregroundStyle(.secondary)
+                        } else {
+                            ForEach(Array(camera.diagnosticLines.enumerated()), id: \.offset) { _, line in
+                                Text(line).font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
+                            }
+                        }
                     }
                 }
                 Section("Cameras found") {
