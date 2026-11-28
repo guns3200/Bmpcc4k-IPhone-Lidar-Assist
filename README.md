@@ -21,9 +21,18 @@ LiDAR depth ─▶ subject tracking (tap to lock) ─▶ distance
   twitch), and phone-to-sensor offset.
 - `BMDCamera.swift` / `BMDProtocol.swift`: Bluetooth link and Blackmagic Camera Control packets.
 
+## Phones without LiDAR (face mode)
+
+On an iPhone without LiDAR (for example the iPhone 14) the app switches to face mode by itself. It
+finds faces with Vision and estimates distance from the face's size and the camera's focal length.
+It only works on faces and is less precise than LiDAR, but it isn't limited to 5 m. Tap a face to
+follow it, or leave it alone and it follows the face nearest the centre. Because the estimate
+assumes an average face width, calibrate with the person you will actually film. The marks you
+make then absorb the error. A different person will read slightly nearer or further away.
+
 ## Requirements
 
-- iPhone with LiDAR (12 Pro or newer Pro model), iOS 16+
+- iPhone with LiDAR (12 Pro or newer Pro model) for the best results, or any ARKit iPhone for face mode, iOS 16+
 - A Mac with Xcode, and an Apple ID for signing to your own phone
 - BMPCC 4K with an **electronic** lens (MFT or EF via adapter) that the camera can focus itself
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen): `brew install xcodegen`

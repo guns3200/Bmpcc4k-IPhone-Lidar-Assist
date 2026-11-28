@@ -165,7 +165,9 @@ struct BottomBar: View {
                     .tint(.green)
                     .disabled(!controller.focusMap.isUsable || controller.camera.state != .connected)
             }
-            Text("Tap the picture to lock onto a subject")
+            Text(controller.tracker.mode == .face
+                 ? "No LiDAR: tap a face to follow it"
+                 : "Tap the picture to lock onto a subject")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .padding(12)
@@ -287,6 +289,19 @@ struct CalibrationSheet: View {
                     if controller.focusMap.points.isEmpty { Text("None yet").foregroundStyle(.secondary) }
                     if !controller.focusMap.points.isEmpty {
                         Button("Reset all", role: .destructive) { controller.resetCalibration() }
+                    }
+                }
+
+                if controller.tracker.mode == .face {
+                    Section("Face distance (no LiDAR)") {
+                        VStack(alignment: .leading) {
+                            Text(String(format: "Assumed face width: %.1f cm", controller.tracker.faceWidthCm))
+                            Slider(value: Binding(get: { controller.tracker.faceWidthCm },
+                                                  set: { controller.tracker.faceWidthCm = $0 }),
+                                   in: 12...18, step: 0.5)
+                        }
+                        Text("Distance is estimated from face size, so calibrate with the person you will film. A different face will read nearer or further.")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
 
