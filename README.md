@@ -21,7 +21,22 @@ LiDAR depth ─▶ subject tracking (tap to lock) ─▶ distance
   twitch), and phone-to-sensor offset.
 - `BMDCamera.swift` / `BMDProtocol.swift`: Bluetooth link and Blackmagic Camera Control packets.
 
-## Phones without LiDAR (face mode)
+## Tracking modes
+
+Pick what to follow with the Face / Body / Animal / Object switch above the buttons.
+
+- **Face:** finds faces automatically. Distance from face size (or LiDAR).
+- **Body:** finds people by their pose and measures shoulder width, so it works when the face is
+  turned away. Keep both shoulders in view; turning sideways makes the person read further away.
+- **Animal:** finds cats and dogs automatically (an Apple Vision limit; other animals are not
+  detected, use Object for those).
+- **Object:** tap the thing you want to follow. It tracks it as it moves. Distance comes from how
+  big it looks, so calibrate with the same object, and the object must keep roughly the same shape.
+
+Each mode keeps its own assumed width (Calibrate, Size-based distance), which only matters on
+phones without LiDAR. Set it before you mark sharp.
+
+## Phones without LiDAR (size-based distance)
 
 On an iPhone without LiDAR (for example the iPhone 14) the app switches to face mode by itself. It
 finds faces with Vision and estimates distance from the face's size and the camera's focal length.

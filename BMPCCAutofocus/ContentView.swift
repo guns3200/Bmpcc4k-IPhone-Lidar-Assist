@@ -61,6 +61,7 @@ struct ContentView: View {
                 TopBar(controller: controller, camera: controller.camera, tracker: controller.tracker)
                 Spacer()
                 BottomBar(controller: controller,
+                          tracker: controller.tracker,
                           showCamera: $showCamera,
                           showCalibration: $showCalibration)
             }
@@ -68,7 +69,7 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showCamera) { CameraSheet(camera: controller.camera) }
         .sheet(isPresented: $showCalibration) {
-            CalibrationSheet(controller: controller, camera: controller.camera)
+            CalibrationSheet(controller: controller, camera: controller.camera, tracker: controller.tracker)
         }
     }
 }
@@ -141,11 +142,17 @@ struct TopBar: View {
 
 struct BottomBar: View {
     @ObservedObject var controller: FocusController
+    @ObservedObject var tracker: DepthTracker
     @Binding var showCamera: Bool
     @Binding var showCalibration: Bool
 
     var body: some View {
         VStack(spacing: 10) {
+            Picker("Track", selection: Binding(get: { tracker.subject },
+                                               set: { tracker.setSubject($0) })) {
+                ForEach(Subject.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
             if !controller.focusMap.isUsable {
                 Text("Add at least 2 calibration points to enable autofocus")
                     .font(.footnote).foregroundStyle(.orange)
@@ -155,8 +162,8 @@ struct BottomBar: View {
                     .buttonStyle(.bordered)
                 Button { showCalibration = true } label: { Label("Calibrate", systemImage: "slider.horizontal.3") }
                     .buttonStyle(.bordered)
-                if controller.tracker.target == .tracked {
-                    Button { controller.tracker.clearTarget() } label: { Label("Centre", systemImage: "scope") }
+                if tracker.target == .tracked {
+                    Button { tracker.clearTarget() } label: { Label("Centre", systemImage: "scope") }
                         .buttonStyle(.bordered)
                 }
                 Spacer()
@@ -165,9 +172,7 @@ struct BottomBar: View {
                     .tint(.green)
                     .disabled(!controller.focusMap.isUsable || controller.camera.state != .connected)
             }
-            Text(controller.tracker.mode == .face
-                 ? "No LiDAR: tap a face to follow it"
-                 : "Tap the picture to lock onto a subject")
+            Text(tracker.hint)
                 .font(.caption).foregroundStyle(.secondary)
         }
         .padding(12)
@@ -219,6 +224,7 @@ struct CameraSheet: View {
 struct CalibrationSheet: View {
     @ObservedObject var controller: FocusController
     @ObservedObject var camera: BMDCamera
+    @ObservedObject var tracker: DepthTracker
     @Environment(\.dismiss) private var dismiss
     @State private var focus: Double = 0.5
     @State private var showNewSetup = false
@@ -293,15 +299,17 @@ struct CalibrationSheet: View {
                     }
                 }
 
-                if controller.tracker.mode == .face {
-                    Section("Face distance (no LiDAR)") {
+                if !tracker.hasLiDAR {
+                    Section("Size-based distance (no LiDAR)") {
                         VStack(alignment: .leading) {
-                            Text(String(format: "Assumed face width: %.1f cm", controller.tracker.faceWidthCm))
-                            Slider(value: Binding(get: { controller.tracker.faceWidthCm },
-                                                  set: { controller.tracker.faceWidthCm = $0 }),
-                                   in: 12...18, step: 0.5)
+                            Text(String(format: "%@: %.1f cm", tracker.subject.widthLabel, tracker.assumedWidthCm))
+                            Slider(value: Binding(get: { tracker.assumedWidthCm },
+                                                  set: { tracker.assumedWidthCm = $0 }),
+                                   in: tracker.subject.widthRange, step: tracker.subject.widthStep)
                         }
-                        Text("Distance is estimated from face size, so calibrate with the person you will film. A different face will read nearer or further.")
+                        Text(tracker.subject.sizeAdvice)
+                            .font(.footnote).foregroundStyle(.secondary)
+                        Text("Set this before you mark sharp. If you change it later, Reset all and mark again, because the distances shift.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
