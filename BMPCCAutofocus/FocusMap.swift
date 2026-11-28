@@ -89,7 +89,7 @@ struct ProfileLibrary: Codable, Equatable {
     }
 
     /// The profile whose focal length is closest to `mm`, if any is within `tolerance` mm.
-    func nearest(toMM mm: Int, tolerance: Int = 3) -> FocusProfile? {
+    func nearest(toMM mm: Int, tolerance: Int = 2) -> FocusProfile? {
         profiles
             .compactMap { p -> (FocusProfile, Int)? in
                 guard let f = p.focalLengthMM else { return nil }

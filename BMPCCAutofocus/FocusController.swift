@@ -137,6 +137,14 @@ final class FocusController: ObservableObject {
         ProfileStore.save(library)
     }
 
+    /// Ready-made setups for the Panasonic Lumix G Vario 7-14mm f/4 (focal lengths 7, 10 and 14 mm).
+    func addPanasonic7to14Presets() {
+        for mm in [7, 10, 14] where !library.profiles.contains(where: { $0.name == "7-14mm @ \(mm)" }) {
+            library.add(name: "7-14mm @ \(mm)", focalLengthMM: mm)
+        }
+        ProfileStore.save(library)
+    }
+
     func deleteActiveProfile() {
         library.removeActive()
         ProfileStore.save(library)

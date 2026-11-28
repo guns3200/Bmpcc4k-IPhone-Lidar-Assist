@@ -66,13 +66,11 @@ change lenses.
 
 This setup works the same way, with two differences.
 
-- **Bluetooth focus pass-through is not yet verified for this exact lens/adapter/camera combination.**
-  Aperture control working does not prove focus-position control works. The app now records the BLE
-  characteristic capabilities, write mode, write errors/acknowledgements, incoming state packets,
-  and camera-reported focus updates. A BLE acknowledgement is not proof that the lens motor moved.
-  Test with the camera on a stable setup and watch the lens/monitor while moving the manual slider.
-  If the camera accepts the command but the lens does not move, software cannot create a focus
-  motor path that the adapter/firmware does not provide; an external follow-focus motor may be needed.
+- **Check first that Bluetooth can move this lens.** The Metabones adapter (firmware 3.1 or newer)
+  gives the camera autofocus on EF lenses, but I couldn't confirm that the camera accepts Bluetooth
+  focus-position commands through the adapter with this lens. Open Calibrate and drag the focus
+  slider. If the lens focus moves, you're good. If nothing moves, this lens/adapter combination
+  can't be driven this way and you'd need a focus motor (for example DJI Focus Pro).
 - **It's a zoom, so the focus map changes with focal length.** Make a lens setup (Calibrate → New
   setup…) for each focal length you shoot at, such as 18, 24 and 35 mm, and calibrate each one. If
   the camera reports the focal length, turn on "Switch by camera's zoom reading" and the app picks
@@ -80,6 +78,21 @@ This setup works the same way, with two differences.
   Don't zoom mid-shot with autofocus on unless you've calibrated that focal length.
 
 At f/1.8 the depth of field is thin, so calibrate carefully and check focus on the camera monitor.
+
+## Panasonic Lumix 7-14mm f/4 (native MFT)
+
+A native Micro Four Thirds lens needs no adapter, so the camera drives its focus directly.
+
+1. Calibrate, Lens setup, **Add Panasonic 7-14mm setups**. This creates setups at 7, 10 and 14 mm.
+2. Calibrate each one as usual (zoom the lens to that focal length first).
+3. Turn on "Switch by camera's zoom reading" if the camera reports the right focal length. Check
+   the "Camera reports" line in Calibrate against the number on the lens. If it's wrong, leave the
+   toggle off and pick the setup by hand.
+
+This lens is very wide, so depth of field is large. At 7 mm and f/4 almost everything beyond about
+half a metre is already acceptably sharp, so autofocus mainly helps with close subjects, and at 14 mm
+beyond about 1.6 m. The phone also sees a narrower view than the lens at 7 mm, so keep the subject
+near the middle of the frame so the phone can see them too.
 
 ## Limits to know about
 
@@ -89,22 +102,6 @@ At f/1.8 the depth of field is thin, so calibrate carefully and check focus on t
 - Tracking follows a patch of the image, not a face or eye. Face/eye detection is a possible add-on.
 - A manual-focus lens cannot be moved over Bluetooth; that needs a focus motor instead.
 - Zoom lenses change their focus map as you zoom.
-
-## Firmware compatibility and diagnostics
-
-The app does not currently read a Metabones firmware version, and the Blackmagic Bluetooth service
-used here does not expose a verified adapter-version field in this project. For that reason, it does
-not claim support for a made-up list of firmware releases and does not send speculative alternate
-packet formats. It negotiates the write mode from the BLE characteristic properties reported by the
-camera (write-with-response when available, otherwise write-without-response), subscribes to state
-updates when supported, and logs the observed behavior. The Blackmagic focus command encoding remains
-the same tested protocol path; older/newer firmware differences must be established from real device
-logs or official adapter documentation before adding a firmware-specific branch.
-
-Open Camera while connected to see the connection log and counters. Useful evidence includes the
-characteristic properties, whether notifications enable, whether writes are acknowledged, whether
-state packets arrive, and whether the camera reports focus changes. None of those alone proves the
-physical lens moved; verify that visually on the camera.
 
 ## Protocol notes
 

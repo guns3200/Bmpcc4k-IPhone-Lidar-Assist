@@ -90,25 +90,4 @@ enum BMDProtocol {
         }
         return nil
     }
-
-
-    /// Hexadecimal representation used by the connection diagnostics.
-    static func hex(_ data: Data) -> String {
-        data.map { String(format: "%02X", $0) }.joined(separator: " ")
-    }
-
-    /// Human-readable descriptions of decoded updates. Unknown field values
-    /// are preserved rather than interpreted as a known camera capability.
-    static func diagnosticDescriptions(in data: Data) -> [String] {
-        parse(data).map { update in
-            let payload = update.payload.map { String(format: "%02X", $0) }.joined(separator: " ")
-            return String(
-                format: "RX field category=0x%02X parameter=0x%02X type=0x%02X payload=[%@]",
-                update.category,
-                update.parameter,
-                update.dataType,
-                payload
-            )
-        }
-    }
 }
