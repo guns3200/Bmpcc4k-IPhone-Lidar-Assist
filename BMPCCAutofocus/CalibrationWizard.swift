@@ -21,6 +21,7 @@ struct CalibrationWizard: View {
     @State private var focus: Double = 0.5
     @State private var lensMoved: Bool?
     @State private var markMessage: String?
+    @State private var askReplaceBody = false
     @State private var justMarked: Int?
 
     var body: some View {
@@ -103,14 +104,32 @@ struct CalibrationWizard: View {
                 .font(.footnote).foregroundStyle(.secondary)
             if tracker.subject == .body, controller.canLearnBodyFromFace {
                 Button {
-                    onClose()
-                    controller.startBodyLearning()
+                    if controller.hasBodyMarks {
+                        askReplaceBody = true
+                    } else {
+                        onClose()
+                        controller.startBodyLearning()
+                    }
                 } label: {
                     Label("Solo: learn Body from your Face calibration", systemImage: "figure.walk")
                 }
                 .buttonStyle(.bordered)
-                Text("Walk into frame facing the camera. The phone tells you out loud when each mark is saved.")
+                Text("Walk into frame facing the camera. The phone tells you out loud where to stand and when each mark is saved.")
                     .font(.footnote).foregroundStyle(.secondary)
+                    .confirmationDialog("Body already has marks for this lens preset", isPresented: $askReplaceBody,
+                                        titleVisibility: .visible) {
+                        Button("Replace Body marks", role: .destructive) {
+                            onClose()
+                            controller.startBodyLearning(replaceExisting: true)
+                        }
+                        Button("Keep them and add") {
+                            onClose()
+                            controller.startBodyLearning()
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("Replacing clears old Body marks that may be bunched together. Face and the other modes are not touched.")
+                    }
             }
 
             checkRow(true, "Lens setup: \(active.name)" + (active.focalLengthMM.map { " (\($0) mm)" } ?? ""))

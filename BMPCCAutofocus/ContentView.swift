@@ -203,6 +203,17 @@ struct BodyLearningPanel: View {
             }
             ProgressView(value: Double(state.learned.count), total: Double(FocusController.BodyLearning.target))
             Text(state.message).font(.callout)
+            if state.done {
+                // Autofocus is switched off during setup so the lens is not moved while marks are taken.
+                Button {
+                    controller.stopBodyLearning()
+                    controller.autofocusOn = true
+                } label: {
+                    Label("Turn on autofocus", systemImage: "scope").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(controller.camera.state != .connected || !controller.focusMap.isUsable)
+            }
             Text("Marks 1-3 take focus from your Face calibration. Mark 4 is further back and extends it, so check that one with focus peaking. Marks save automatically; Stop keeps what is saved.")
                 .font(.caption).foregroundStyle(.secondary)
         }
@@ -299,11 +310,12 @@ struct TopBar: View {
 
     /// Status, errors and warnings on one line (landscape), most important last so it is not cut off.
     private var notesLine: String {
-        [tracker.status, camera.lastError, controller.warning, controller.rangeNote]
+        [tracker.status, camera.lastError, controller.zoomMismatchNote, controller.warning, controller.rangeNote]
             .compactMap { $0 }.joined(separator: " · ")
     }
     private var hasProblem: Bool {
         camera.lastError != nil || controller.warning != nil || controller.rangeNote != nil
+            || controller.zoomMismatchNote != nil
     }
 
     var body: some View {
@@ -364,6 +376,9 @@ struct TopBar: View {
             }
             if let note = controller.rangeNote {
                 Text(note).font(.footnote).foregroundStyle(.orange)
+            }
+            if let zoom = controller.zoomMismatchNote {
+                Text(zoom).font(.footnote).foregroundStyle(.orange)
             }
         }
         .padding(12)
@@ -557,10 +572,35 @@ struct CalibrationSheet: View {
                         Text("Camera reports \(mm) mm").font(.footnote).foregroundStyle(.secondary)
                     }
                     Toggle("Switch preset by camera's zoom reading", isOn: $controller.autoSwitchByZoom)
+                    if let zoom = controller.zoomMismatchNote {
+                        Text(zoom).font(.footnote).foregroundStyle(.orange)
+                    }
                 } header: {
                     Text("Lens preset")
                 } footer: {
                     Text(savedText)
+                }
+
+                Section {
+                    Toggle("Use the lens's closest focus as a fixed near point",
+                           isOn: Binding(get: { controller.activeProfile.anchorEnabled },
+                                         set: { controller.setActiveUseClosestAnchor($0) }))
+                    Stepper(value: Binding(get: { controller.activeProfile.effectiveClosestFocus ?? 0.3 },
+                                           set: { controller.setActiveClosestFocus(($0 * 100).rounded() / 100) }),
+                            in: 0.1...2.0, step: 0.01) {
+                        HStack {
+                            Text("Closest focus")
+                            Spacer()
+                            Text(controller.activeProfile.effectiveClosestFocus.map { String(format: "%.0f cm", $0 * 100) } ?? "not set")
+                                .monospacedDigit().bold()
+                        }
+                    }
+                    Button("Test: move the lens to its closest focus") { controller.manualFocus(0) }
+                        .disabled(camera.state != .connected)
+                } header: {
+                    Text("Lens closest focus")
+                } footer: {
+                    Text("Nearer than your nearest mark, focus heads for this point instead of guessing. To check it: put something with detail this far from the sensor mark (⦵) on the camera, tap Test, and look at focus peaking. Panasonic 7-14mm: 25 cm.")
                 }
 
                 Section {

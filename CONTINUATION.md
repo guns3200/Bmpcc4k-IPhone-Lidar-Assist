@@ -86,6 +86,19 @@ replaced. The 20 cm offset is applied exactly as before.
   walk, untested on a real rig.**
 - **Cross-signal fusion** is limited to: size distance (confidence-weighted) + face->body ratio
   bridge + optional ARKit ego-motion. There is no second independent depth signal on an iPhone 14.
+- **Lens closest-focus anchor**: per preset `closestFocusM` / `useClosestAnchor` (optional fields; 25 cm built in for
+  "7-14mm @" presets, the Panasonic's published minimum focus). The live loop focuses with `focusMapForFocusing` =
+  marks + (closest, focus 0.0) when the anchor is clearly nearer than the nearest mark; `focusMap` (marks only) still
+  gates AF and the lists. ASSUMPTION to verify: focus 0.0 on the BMPCC = the lens's closest focus (Calibrate has a
+  "Test: move the lens to its closest focus" button). Also: a zoom-mismatch note when the camera's zoom reading and
+  the active preset's focal length differ by more than 1 mm.
+- **Third paired test (Body, solo-calibrated, AF on)**: camera footage sharp at 1.1 m, sideways ~2 m, back turned
+  2.3-3 m and facing 3.5 m; slightly soft while walking toward the camera (35 s): motion blur or focus speed limit,
+  to check against the Max focus speed setting. User reports close range tends to be soft: the first solo mark had
+  aimed for 0.7 m and was taken at 0.85-0.9 m with the shoulders leaving the frame. Changes (untested): first spot
+  at least 1 m, spots spaced evenly in focus terms (about 1.0/1.5/3.0/4.9 m for this user), each spot is announced
+  aloud ("Mark 1. Stand about 1 metre…"), and starting solo setup when Body already has marks asks
+  "Replace Body marks" or "Keep them and add" (replace clears only that preset's Body marks).
 - **Second paired test**: close-up sideways (1.4 m) now SHARP in the camera footage (fix confirmed). Inside the Body
   marks everything was sharp; at 0.95 m (closer than the nearest Body mark, extrapolated) the camera image was soft.
   Calibration coverage, not tracking. Solo calibration now has a **4th point** at 1.5x the furthest Face mark (at

@@ -19,6 +19,16 @@ final class FocusController: ObservableObject {
     }
     @Published private(set) var library: ProfileLibrary
     var focusMap: FocusMap { library.active.map(for: tracker.subject.rawValue) }
+
+    /// The curve the live loop focuses with: this mode's marks plus, when enabled, the lens's closest
+    /// focus as a fixed near point, so nearer than the nearest mark it heads for the lens's real limit
+    /// instead of guessing. `focusMap` (marks only) still decides whether AF is allowed and what is listed.
+    var focusMapForFocusing: FocusMap {
+        let p = library.active
+        let marks = p.map(for: tracker.subject.rawValue)
+        guard p.anchorEnabled, let closest = p.effectiveClosestFocus else { return marks }
+        return marks.anchoredNear(at: closest)
+    }
     var activeProfile: FocusProfile { library.active }
 
     /// Switch profiles by the focal length the camera reports (zoom lenses).
@@ -206,7 +216,7 @@ final class FocusController: ObservableObject {
         engine.params.tau = max(smoothing, 0.01)
         engine.params.stillTau = max(0.50, smoothing)
         engine.params.lead = predictiveFocus ? 0.10 : 0
-        let map = focusMap
+        let map = focusMapForFocusing
         let slope = engine.ready ? map.slope(atInverse: engine.x) : 0.5
         let ego = (useCameraMotion && z != nil) ? m.egoForwardSpeed * engine.x * engine.x : 0
         guard let out = engine.update(time: m.time, z: z, confidence: m.confidence, slope: slope, egoRate: ego) else {
@@ -439,6 +449,23 @@ final class FocusController: ObservableObject {
         persist()
     }
 
+    func setActiveClosestFocus(_ metres: Double?) {
+        library.setActiveClosestFocus(metres)
+        persist()
+    }
+
+    func setActiveUseClosestAnchor(_ on: Bool) {
+        library.setActiveUseClosestAnchor(on)
+        persist()
+    }
+
+    /// The camera's zoom reading disagrees with the active preset's focal length (by more than 1 mm).
+    /// A zoom lens focuses differently at each focal length, so marks from another zoom setting are wrong.
+    var zoomMismatchNote: String? {
+        guard let mm = camera.reportedZoomMM, let want = activeProfile.focalLengthMM, abs(mm - want) > 1 else { return nil }
+        return "Lens is at \(mm) mm but preset “\(activeProfile.name)” is for \(want) mm. Switch preset."
+    }
+
     func duplicateActiveProfile() {
         library.duplicateActive()
         persist()
@@ -449,10 +476,19 @@ final class FocusController: ObservableObject {
     /// Possible when this lens preset already has a usable Face calibration.
     var canLearnBodyFromFace: Bool { activeProfile.map(for: "face").isUsable }
 
-    func startBodyLearning() {
+    /// True when this preset already has Body marks (solo setup then asks: replace them, or add to them).
+    var hasBodyMarks: Bool { !activeProfile.map(for: "body").points.isEmpty }
+
+    /// `replaceExisting` removes this preset's Body marks first. Only ever called after the user chose
+    /// "Replace Body marks"; Face and the other modes are untouched.
+    func startBodyLearning(replaceExisting: Bool = false) {
         guard canLearnBodyFromFace else { return }
         autofocusOn = false
         if tracker.subject != .body { tracker.setSubject(.body) }
+        if replaceExisting {
+            library.updateActive(subject: "body") { $0.removeAll() }
+            persist()
+        }
         learnBody.reset(); learnFace.reset()
         learnPauseUntil = 0
         guideFace = nil
@@ -462,7 +498,8 @@ final class FocusController: ObservableObject {
         state.message = "Mark 1 of 3: stand about \(Self.metres(state.targets[0])) from the camera, facing it."
         bodyLearning = state
         tracker.setLearnFromFace(true)
-        say("Body calibration. Face the camera. I will tell you where to stand.", key: "start", force: true)
+        say("Body calibration. Mark 1. Stand about \(Self.metres(state.targets[0])) from the camera, facing it.",
+            key: "start", force: true)
     }
 
     func stopBodyLearning() {
@@ -477,9 +514,12 @@ final class FocusController: ObservableObject {
         guard let far = faceMap.points.first?.distance, let near = faceMap.points.last?.distance, far > near else {
             return [1.5, 2.2, 3.0, 4.5]
         }
-        let xNear = 1.0 / (near * 1.08), xFar = 1.0 / (far * 0.92)
-        let xMid = (xNear + xFar) / 2
-        return [1.0 / xNear, 1.0 / xMid, 1.0 / xFar, min(far * 1.5, 6.0)]
+        // Not closer than 1 m: nearer than that the shoulders leave the picture (field test: a 0.7 m target
+        // kept asking to "step forward" when the person was already at 0.85 m).
+        let nearTarget = min(max(near * 1.08, 1.0), far * 0.92 * 0.8)
+        let xNear = 1.0 / nearTarget, xFar = 1.0 / (far * 0.92)
+        let xMid = (xNear + xFar) / 2              // halfway in focus terms, so the spots are evenly useful
+        return [1.0 / xNear, 1.0 / xMid, 1.0 / xFar, max(min(far * 1.5, 6.0), far * 0.92 * 1.3)]
     }
 
     static func metres(_ d: Double) -> String { String(format: "%.1f metres", d) }
@@ -593,8 +633,8 @@ final class FocusController: ObservableObject {
                         let nextBeyond = state.learned.count == BodyLearning.target - 1
                         state.message = "Got it. Mark \(state.learned.count + 1) of \(BodyLearning.target): stand about \(Self.metres(next)) away."
                             + (nextBeyond ? " This one is past your Face calibration. If you can't get that far, tap Stop: your marks are saved." : "")
-                        say("Got it. Mark \(state.learned.count) of \(BodyLearning.target) saved. Now "
-                            + (nextBeyond ? "step back to about " : "move to about ") + "\(Self.metres(next)).",
+                        say("Got it. Mark \(state.learned.count) saved. Mark \(state.learned.count + 1): "
+                            + (nextBeyond ? "step back to about " : "stand about ") + "\(Self.metres(next)) from the camera.",
                             key: "saved\(state.learned.count)", force: true)
                     }
                 } else {

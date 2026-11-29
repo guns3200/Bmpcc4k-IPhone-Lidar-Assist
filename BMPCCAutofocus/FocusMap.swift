@@ -41,6 +41,16 @@ struct FocusMap: Codable, Equatable {
         return focus(forInverseDistance: 1.0 / d)
     }
 
+    /// A copy with the lens's closest focus added as a fixed point (focus 0.0 = the camera's "near" end) at
+    /// `closest` metres. Only when there are real marks (at least two) and the anchor is clearly nearer
+    /// than the nearest mark; otherwise returns the map unchanged. Never saved.
+    func anchoredNear(at closest: Double) -> FocusMap {
+        guard isUsable, let nearest = points.last?.distance, closest > 0.05, closest < nearest * 0.9 else { return self }
+        var copy = self
+        copy.add(distance: closest, focus: 0.0)
+        return copy
+    }
+
     /// Fraction of the distance by which `x` (1/metres) lies outside the marked range. 0 inside.
     /// For example 0.2 means the subject is 20 % nearer than the nearest mark (or 20 % further than
     /// the furthest one).
@@ -169,6 +179,19 @@ struct FocusProfile: Codable, Equatable, Identifiable {
     var focalLengthMM: Int?      // used for automatic switching, nil = manual selection only
     var map = FocusMap()                       // calibration for Face (the original single map)
     var otherMaps: [String: FocusMap]? = nil   // calibration for Body / Animal / Object
+    /// The lens's closest focus distance in metres (from the sensor), if known. Optional, so older saved
+    /// presets decode unchanged.
+    var closestFocusM: Double? = nil
+    /// Whether to use that closest focus as a fixed point at the near end of every mode's curve.
+    var useClosestAnchor: Bool? = nil
+
+    /// Known closest focus: the saved value, or 25 cm for the Panasonic 7-14mm presets (its published
+    /// minimum focus distance, the same at every focal length).
+    var effectiveClosestFocus: Double? {
+        closestFocusM ?? (name.hasPrefix("7-14mm @") ? 0.25 : nil)
+    }
+    /// On by default whenever a closest focus is known; the user can switch it off per preset.
+    var anchorEnabled: Bool { useClosestAnchor ?? (effectiveClosestFocus != nil) }
 
     /// Which tracking modes have enough marks to focus (for the preset list).
     var calibratedModes: [String] {
@@ -220,6 +243,16 @@ struct ProfileLibrary: Codable, Equatable {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty, let i = profiles.firstIndex(where: { $0.id == activeID }) else { return }
         profiles[i].name = trimmed
+    }
+
+    mutating func setActiveClosestFocus(_ metres: Double?) {
+        guard let i = profiles.firstIndex(where: { $0.id == activeID }) else { return }
+        profiles[i].closestFocusM = metres.flatMap { $0 > 0.05 ? $0 : nil }
+    }
+
+    mutating func setActiveUseClosestAnchor(_ on: Bool) {
+        guard let i = profiles.firstIndex(where: { $0.id == activeID }) else { return }
+        profiles[i].useClosestAnchor = on
     }
 
     mutating func setActiveFocalLength(_ mm: Int?) {

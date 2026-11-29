@@ -661,7 +661,7 @@ final class SoloBodyCalibrationTests: XCTestCase {
         face.add(distance: 0.8, focus: 0.2); face.add(distance: 1.8, focus: 0.5); face.add(distance: 3.5, focus: 0.7)
         let t = FocusController.learningTargets(for: face)
         XCTAssertEqual(t.count, 4)
-        XCTAssertGreaterThan(t[0], 0.8); XCTAssertLessThan(t[2], 3.5)          // first three inside both ends
+        XCTAssertGreaterThanOrEqual(t[0], 1.0); XCTAssertLessThan(t[2], 3.5)   // not closer than 1 m; inside the far end
         XCTAssertLessThan(t[0], t[1]); XCTAssertLessThan(t[1], t[2])          // near to far
         XCTAssertEqual(t[3], 5.25, accuracy: 1e-9)                            // 4th: 1.5x the far Face mark
         XCTAssertEqual(FocusController.learningTargets(for: FocusMap()), [1.5, 2.2, 3.0, 4.5])   // fallback
@@ -684,5 +684,39 @@ final class SoloBodyCalibrationTests: XCTestCase {
         XCTAssertEqual(FocusController.spoken(0.02), "10 centimetres")
         XCTAssertEqual(FocusController.spoken(1.0), "1 metre")
         XCTAssertEqual(FocusController.spoken(1.46), "1.5 metres")
+    }
+}
+
+// MARK: - Lens closest-focus anchor
+
+final class ClosestFocusAnchorTests: XCTestCase {
+    func testAnchorAddsTheLensLimitBelowTheNearestMark() {
+        var m = FocusMap()
+        m.add(distance: 1.0, focus: 0.40); m.add(distance: 3.0, focus: 0.80)
+        let a = m.anchoredNear(at: 0.25)
+        XCTAssertEqual(a.points.count, 3)
+        XCTAssertEqual(a.focus(forDistance: 0.25)!, 0.0, accuracy: 1e-9)
+        XCTAssertLessThan(a.focus(forDistance: 0.3)!, m.focus(forDistance: 0.3)!)      // near the limit: heads for it
+        XCTAssertLessThan(a.focus(forDistance: 0.4)!, a.focus(forDistance: 0.6)!)      // and keeps going nearer
+        XCTAssertEqual(a.focus(forDistance: 2.0)!, m.focus(forDistance: 2.0)!, accuracy: 0.02)   // far side barely moves
+        XCTAssertEqual(m.points.count, 2)                                                // original untouched
+    }
+
+    func testNoAnchorWithoutRealMarksOrWhenItIsNotNearer() {
+        var one = FocusMap(); one.add(distance: 1.0, focus: 0.4)
+        XCTAssertEqual(one.anchoredNear(at: 0.25).points.count, 1)                       // one mark: no anchor
+        var m = FocusMap(); m.add(distance: 0.3, focus: 0.1); m.add(distance: 2, focus: 0.7)
+        XCTAssertEqual(m.anchoredNear(at: 0.29).points.count, 2)                         // too close to a real mark
+    }
+
+    func testPanasonicPresetsKnowTheirClosestFocus() {
+        var p = FocusProfile(name: "7-14mm @ 14", focalLengthMM: 14)
+        XCTAssertEqual(p.effectiveClosestFocus, 0.25)
+        XCTAssertTrue(p.anchorEnabled)
+        p.useClosestAnchor = false
+        XCTAssertFalse(p.anchorEnabled)
+        let other = FocusProfile(name: "Sigma 18-35", focalLengthMM: 24)
+        XCTAssertNil(other.effectiveClosestFocus)
+        XCTAssertFalse(other.anchorEnabled)
     }
 }
