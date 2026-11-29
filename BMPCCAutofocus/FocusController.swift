@@ -223,9 +223,7 @@ final class FocusController: ObservableObject {
             note = "Far outside your calibrated range: holding the end focus. Add a mark there."
         } else if outside > 0.03 {
             note = "Outside your calibrated range: focus is an extrapolation. Add a mark there."
-        } else if body {
-            note = "Face not visible: following the body."
-        }
+        }   // "following the body" is on the status line already; not repeated here
         if note != rangeNote { rangeNote = note }
     }
 

@@ -288,16 +288,17 @@ struct TopBar: View {
 
     private var compactBody: some View {
         VStack(alignment: .leading, spacing: 2) {
+            // The numbers never wrap; the camera and lens names give way (truncate) first.
             HStack(spacing: 10) {
                 Label(cameraText, systemImage: camera.state == .connected ? "link" : "link.badge.plus")
-                    .lineLimit(1)
-                Text(controller.activeProfile.name).lineLimit(1).foregroundStyle(.secondary)
-                Text(String(format: "focus %.3f", controller.commandedFocus)).monospacedDigit()
+                    .lineLimit(1).layoutPriority(-2)
+                Text(controller.activeProfile.name).lineLimit(1).foregroundStyle(.secondary).layoutPriority(-1)
+                Text(String(format: "focus %.3f", controller.commandedFocus)).monospacedDigit().fixedSize()
                 Spacer(minLength: 4)
-                Text(controller.estimateText).monospacedDigit().font(.headline)
+                Text(controller.estimateText).monospacedDigit().font(.headline).fixedSize()
                 if controller.distance != nil {
-                    Text("\(tracker.hasLiDAR ? "measured" : "estimate"), \(EstimateFormat.reliability(controller.confidence)) · \(controller.trend.label)")
-                        .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    Text("\(tracker.hasLiDAR ? "measured" : "est.") \(EstimateFormat.reliability(controller.confidence)) · \(controller.trend.label)")
+                        .font(.caption2).foregroundStyle(.secondary).lineLimit(1).fixedSize()
                 }
             }
             .font(.footnote)
@@ -378,27 +379,53 @@ struct BottomBar: View {
                 }
             }
             // Narrow side column (landscape): the AF switch gets its own row so nothing is squeezed.
-            VStack(spacing: 8) {
-                HStack(spacing: compact ? 6 : 10) {
-                    Button { showCamera = true } label: { Label("Camera", systemImage: "camera") }
-                        .buttonStyle(.bordered)
-                    Button { showCalibration = true } label: { Label("Calibrate", systemImage: "slider.horizontal.3") }
-                        .buttonStyle(.bordered)
-                    if tracker.target == .tracked {
-                        Button { tracker.clearTarget() } label: { Label("Centre", systemImage: "scope") }
-                            .buttonStyle(.bordered)
+            if compact {
+                // Narrow side column (landscape): words if they fit on one line, icons if not; never
+                // wrapped mid-word. AF gets its own row.
+                VStack(spacing: 8) {
+                    ViewThatFits(in: .horizontal) {
+                        buttonRow(iconsOnly: false)
+                        buttonRow(iconsOnly: true)
                     }
-                    if !compact { Spacer() }
-                    if !compact { afSwitch }
+                    afSwitch.frame(maxWidth: .infinity, alignment: .trailing)
                 }
-                .controlSize(compact ? .small : .regular)
-                if compact { afSwitch.frame(maxWidth: .infinity, alignment: .trailing) }
+            } else {
+                HStack(spacing: 10) {
+                    buttonRow(iconsOnly: false)
+                    Spacer()
+                    afSwitch
+                }
             }
             Text(tracker.hint)
                 .font(.caption).foregroundStyle(.secondary)
         }
         .padding(12)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    @ViewBuilder
+    private func buttonRow(iconsOnly: Bool) -> some View {
+        HStack(spacing: compact ? 6 : 10) {
+            Button { showCamera = true } label: { buttonLabel("Camera", "camera", iconsOnly) }
+                .buttonStyle(.bordered)
+            Button { showCalibration = true } label: { buttonLabel("Calibrate", "slider.horizontal.3", iconsOnly) }
+                .buttonStyle(.bordered)
+            if tracker.target == .tracked {
+                Button { tracker.clearTarget() } label: { buttonLabel("Centre", "scope", iconsOnly) }
+                    .buttonStyle(.bordered)
+            }
+        }
+        .controlSize(compact ? .small : .regular)
+        .fixedSize()
+    }
+
+    @ViewBuilder
+    private func buttonLabel(_ title: String, _ icon: String, _ iconsOnly: Bool) -> some View {
+        if iconsOnly {
+            Label(title, systemImage: icon).labelStyle(.iconOnly)
+        } else {
+            Label(title, systemImage: icon).lineLimit(1)
+        }
     }
 
     private var afSwitch: some View {

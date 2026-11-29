@@ -86,6 +86,13 @@ replaced. The 20 cm offset is applied exactly as before.
   walk, untested on a real rig.**
 - **Cross-signal fusion** is limited to: size distance (confidence-weighted) + face->body ratio
   bridge + optional ARKit ego-motion. There is no second independent depth signal on an iPhone 14.
+- **Second video (landscape build, child on a sofa)**: the build ran. Face tracking, truthful status text,
+  the body hand-off and the landscape layout all worked. But the body read 2.5-4.5 m while the face read
+  1.1-1.5 m (lying or curled up, the shoulders overlap and look narrow), so focus swung far (0.71 -> 0.84).
+  Fix (untested): the body now takes over AT the last face distance and afterwards contributes only its
+  relative size change, kept within 1.6x of the last face distance. Also fixed: button labels wrapping
+  mid-word in the side column ("Cam-era"), focus value and distance wrapping in the top strip, and the
+  "following the body" message appearing twice.
 - **Landscape layout** (added after feedback that the panels covered most of the screen sideways): when the
   screen is wider than tall, the status becomes one slim strip along the top and the controls/wizard move
   into a narrow scrolling column on the right (about 330 pt, at most 40 % of the width). Swipe RIGHT on that

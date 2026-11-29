@@ -159,6 +159,10 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
     private var lastFaceTime: TimeInterval = -100
     private var faceCycles = 0
     private var lastSeen: TimeInterval?     // last time the subject (face OR body) was really seen
+    private var lastFaceDistance: Double?   // last good face estimate, metres (before the mount offset)
+    /// Set at the moment the body takes over: (distance it took over at, body estimate then). After that
+    /// the body only contributes how much its size CHANGES, so the hand-off itself never jumps.
+    private var carryRef: (distance: Double, body: Double)?
     private static let lostAfter: TimeInterval = 4.0
 
     // Object box drift guard.
@@ -232,6 +236,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         request = nil
         streak = 0
         lastSeen = nil
+        carryRef = nil
         if !keepBridge {
             bridgeRatio = nil
             lastFaceCenter = nil
@@ -449,10 +454,12 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         if subjectQ == .face {
             lastFaceCenter = CGPoint(x: best.rawBox.midX, y: best.rawBox.midY)
             lastFaceTime = frame.timestamp
+            carryRef = nil                      // the face is back: the body hand-off is over
         }
         let distance = lidar
             ? sampleDepth(in: centralRegion(of: best.rawBox), frame: frame)
             : sizeDistance(sizePx: best.sizePx, frame: frame)
+        if subjectQ == .face, let d = distance { lastFaceDistance = Double(d) }
 
         if subjectQ == .face, let d = distance { learnBridge(faceDistance: Double(d), frame: frame, anchor: anchor) }
         return Outcome(distance: distance, box: best.rawBox, confidence: best.confidence * rampUp(),
@@ -475,21 +482,42 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         bridgeRatio = bridgeRatio.map { 0.8 * $0 + 0.2 * ratio } ?? ratio
     }
 
-    /// Face is missing or turned away: estimate from the nearest body, scaled by the learned ratio.
-    /// If the ratio was never learned (the face and shoulders were never seen together), a ratio of 1
-    /// is assumed (the default face and shoulder widths are meant to agree for an adult). That is a
-    /// rougher guess, so it is trusted less and the status says so. Holding a stale focus is worse.
+    /// Face is missing or turned away: keep the distance going from the nearest body.
+    ///
+    /// Field test (child on a sofa): shoulder width is a poor ABSOLUTE measure for anyone who is not
+    /// standing upright. Lying on one side or curled up, the shoulders overlap and the body read 2-3x too
+    /// far. So the body is used RELATIVELY: at the hand-off it takes over at the last face distance, and
+    /// afterwards only the change in its size moves the estimate. It is also kept within 1.6x of the last
+    /// face distance, because a change of posture can change shoulder width a lot without the person
+    /// moving. When there is no recent face to anchor to, the learned ratio (or 1.0, "approximate") is used.
     private func bodyCarry(_ frame: ARFrame, anchor: CGPoint, reticle: CGRect) -> Outcome? {
         guard !lidar, frame.timestamp - lastFaceTime < 10.0,
-              let body = nearestBody(frame, anchor: anchor), let bodyD = bodyDistance(body, frame: frame) else { return nil }
-        let learned = bridgeRatio
-        let ratio = learned ?? 1.0
+              let body = nearestBody(frame, anchor: anchor), let bodyF = bodyDistance(body, frame: frame) else { return nil }
+        let bodyD = Double(bodyF)
+        var approximate = false
+        var estimate: Double
+        if let ref = carryRef {
+            estimate = ref.distance * bodyD / max(ref.body, 0.05)        // relative change only
+        } else {
+            if let face = lastFaceDistance, frame.timestamp - lastFaceTime < 1.5 {
+                estimate = face                                         // seamless hand-off
+            } else if let ratio = bridgeRatio {
+                estimate = bodyD * ratio
+            } else {
+                estimate = bodyD
+                approximate = true
+            }
+            carryRef = (estimate, bodyD)
+        }
+        if let face = lastFaceDistance {
+            estimate = min(max(estimate, face / 1.6), face * 1.6)
+        }
         // Less trusted than a face, and fading the longer the face stays away.
         let fade = max(0.35, 1.0 - (frame.timestamp - lastFaceTime) / 12.0)
-        let trust = learned == nil ? 0.4 : 0.65
-        return Outcome(distance: Float(Double(bodyD) * ratio), box: body.rawBox,
+        let trust = approximate ? 0.4 : 0.65
+        return Outcome(distance: Float(estimate), box: body.rawBox,
                        confidence: body.confidence * trust * fade, viaBody: true,
-                       state: learned == nil ? "Face lost: following body (approximate)" : "Face lost: following body")
+                       state: approximate ? "Face lost: following body (approximate)" : "Face lost: following body")
     }
 
     private func nearestBody(_ frame: ARFrame, anchor: CGPoint) -> Candidate? {
