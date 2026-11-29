@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import UIKit
+import AVFoundation
 
 /// Turns distance readings into smooth focus commands for the camera.
 ///
@@ -34,6 +35,18 @@ final class FocusController: ObservableObject {
     @Published private(set) var viaBody = false
     /// When presets or marks were last written to storage (they save automatically on every change).
     @Published private(set) var lastSaved: Date?
+
+    /// Solo Body calibration: Body marks learned from the Face calibration while one person walks
+    /// about on their own. nil when not running.
+    struct BodyLearning: Equatable {
+        static let target = 3
+        var targets: [Double] = []          // where to stand for each mark (phone readings, metres)
+        var learned: [Double] = []
+        var message = "Stand facing the camera with your shoulders in view, and hold still."
+        var done = false
+        var onSpot = false
+    }
+    @Published private(set) var bodyLearning: BodyLearning?
 
     /// New in this version. Keys are new; existing saved settings are not touched.
     /// Anticipate subject motion by about 0.1 s (always corrected by the next reading).
@@ -88,6 +101,13 @@ final class FocusController: ObservableObject {
     private var driver = FocusDriver(start: 0.5)
     private var stability = StabilityMonitor()
     private var lastShownConfidence = 0.0
+    private var learnBody = StabilityMonitor()
+    private var learnFace = StabilityMonitor()
+    private var learnPauseUntil: TimeInterval = 0
+    private let speech = AVSpeechSynthesizer()
+    private var lastSpokenAt: TimeInterval = 0
+    private var lastSpokenKey = ""
+    private var guideFace: Double?          // smoothed face distance for spoken directions
     private var pendingTrend: MotionTrend = .unknown
     private var pendingTrendSince: TimeInterval = 0
 
@@ -147,6 +167,7 @@ final class FocusController: ObservableObject {
         trend = .unknown
         rangeNote = nil
         viaBody = false
+        if tracker.subject != .body { stopBodyLearning() }
         objectWillChange.send()
     }
 
@@ -159,6 +180,7 @@ final class FocusController: ObservableObject {
 
     private func ingest(_ m: FocusReading) {
         if m.lost { engine.reset(); stability.reset() }
+        if bodyLearning != nil { learnStep(m) }
         if useNewEngine { ingestEngine(m) } else { ingestClassic(distance: m.distance, time: m.time) }
     }
 
@@ -414,6 +436,144 @@ final class FocusController: ObservableObject {
     func duplicateActiveProfile() {
         library.duplicateActive()
         persist()
+    }
+
+    // MARK: - Solo Body calibration (learned from Face)
+
+    /// Possible when this lens preset already has a usable Face calibration.
+    var canLearnBodyFromFace: Bool { activeProfile.map(for: "face").isUsable }
+
+    func startBodyLearning() {
+        guard canLearnBodyFromFace else { return }
+        autofocusOn = false
+        if tracker.subject != .body { tracker.setSubject(.body) }
+        learnBody.reset(); learnFace.reset()
+        learnPauseUntil = 0
+        guideFace = nil
+        lastSpokenKey = ""
+        var state = BodyLearning()
+        state.targets = Self.learningTargets(for: activeProfile.map(for: "face"))
+        state.message = "Mark 1 of 3: stand about \(Self.metres(state.targets[0])) from the camera, facing it."
+        bodyLearning = state
+        tracker.setLearnFromFace(true)
+        say("Body calibration. Face the camera. I will tell you where to stand.", key: "start", force: true)
+    }
+
+    func stopBodyLearning() {
+        guard bodyLearning != nil else { return }
+        bodyLearning = nil
+        tracker.setLearnFromFace(false)
+    }
+
+    /// Three spots spread across where the Face calibration is valid (a little inside both ends).
+    static func learningTargets(for faceMap: FocusMap) -> [Double] {
+        guard let far = faceMap.points.first?.distance, let near = faceMap.points.last?.distance, far > near else {
+            return [1.5, 2.2, 3.0]
+        }
+        let xNear = 1.0 / (near * 1.08), xFar = 1.0 / (far * 0.92)
+        let xMid = (xNear + xFar) / 2
+        return [1.0 / xNear, 1.0 / xMid, 1.0 / xFar]
+    }
+
+    static func metres(_ d: Double) -> String { String(format: "%.1f metres", d) }
+
+    /// "half a metre", "30 centimetres": how far to move, said the way a person would say it.
+    static func spoken(_ metres: Double) -> String {
+        let cm = Int((abs(metres) * 10).rounded()) * 10
+        if cm == 100 { return "1 metre" }
+        if cm > 100 { return String(format: "%.1f metres", Double(cm) / 100) }
+        if cm == 50 { return "half a metre" }
+        return "\(max(cm, 10)) centimetres"
+    }
+
+    /// Each reading carries the body estimate and, when visible, the same person's face estimate. The
+    /// face estimate is used to coach the person to each target spot out loud ("step back", "step
+    /// forward", "right there, hold still"). When both readings have been steady at the spot, the focus
+    /// for that spot is read from the FACE calibration and saved as a BODY mark. Other marks are untouched.
+    private func learnStep(_ m: FocusReading) {
+        guard var state = bodyLearning, !state.done, tracker.subject == .body,
+              state.learned.count < state.targets.count else { return }
+        let now = m.time
+        guard now >= learnPauseUntil else { return }
+        let off = offsetCm / 100.0
+        let target = state.targets[state.learned.count]
+        let markLabel = "Mark \(state.learned.count + 1) of \(BodyLearning.target)"
+
+        guard let b = m.distance, let f = m.pairedFaceDistance, b.isFinite, f.isFinite else {
+            state.onSpot = false
+            state.message = "\(markLabel): face the camera so it can see your face and shoulders."
+            say("Turn to face the camera.", key: "face")
+            if state != bodyLearning { bodyLearning = state }
+            return
+        }
+        let bodyM = max(0.15, b + off), faceM = max(0.15, f + off)
+        learnBody.add(time: now, inverse: 1.0 / bodyM, confidence: 0.8)
+        learnFace.add(time: now, inverse: 1.0 / faceM, confidence: 0.8)
+        let g = (guideFace ?? faceM) + 0.3 * (faceM - (guideFace ?? faceM))
+        guideFace = g
+
+        // Directions first: where to stand.
+        let error = g - target                       // + = too far away
+        let tolerance = max(0.12, 0.08 * target)
+        if error > tolerance {
+            state.onSpot = false
+            state.message = "\(markLabel): step forward about \(Self.spoken(error)) (now about \(Self.metres(g)), aim for \(Self.metres(target)))."
+            say("Step forward about \(Self.spoken(error)).", key: "fwd")
+        } else if error < -tolerance {
+            state.onSpot = false
+            state.message = "\(markLabel): step back about \(Self.spoken(error)) (now about \(Self.metres(g)), aim for \(Self.metres(target)))."
+            say("Step back about \(Self.spoken(error)).", key: "back")
+        } else {
+            // On the spot: hold still until both readings settle, then save.
+            if !state.onSpot { say("Right there. Hold still.", key: "spot", force: true) }
+            state.onSpot = true
+            let rb = learnBody.assess(now: now), rf = learnFace.assess(now: now)
+            if !rb.isGood || !rf.isGood {
+                state.message = "\(markLabel): right there. Hold still…"
+            } else if let fd = rf.distance, let bd = rb.distance,
+                      abs(fd - target) <= tolerance * 1.3,
+                      let focus = activeProfile.map(for: "face").focus(forInverseDistance: 1.0 / fd) {
+                library.updateActive(subject: "body") {
+                    $0.add(distance: bd, focus: focus, quality: min(rb.confidence, rf.confidence))
+                }
+                persist()
+                state.learned.append(bd)
+                state.onSpot = false
+                learnBody.reset(); learnFace.reset()
+                learnPauseUntil = now + 2.5
+                if state.learned.count >= BodyLearning.target {
+                    state.done = true
+                    state.message = "Done. Body is calibrated for \(activeProfile.name)."
+                    say("Got it. Body calibration complete.", key: "done", force: true)
+                    tracker.setLearnFromFace(false)
+                } else {
+                    let next = state.targets[state.learned.count]
+                    state.message = "Got it. Mark \(state.learned.count + 1) of \(BodyLearning.target): stand about \(Self.metres(next)) away."
+                    say("Got it. Mark \(state.learned.count) of 3 saved. Now move to about \(Self.metres(next)).",
+                        key: "saved\(state.learned.count)", force: true)
+                }
+            } else {
+                state.message = "\(markLabel): right there. Hold still…"
+            }
+        }
+        if state != bodyLearning { bodyLearning = state }
+    }
+
+    /// Spoken prompts, because during solo setup you are across the room from the phone. A new kind of
+    /// prompt is spoken straight away; the same prompt repeats at most every 4 s and never talks over itself.
+    private func say(_ text: String, key: String = "", force: Bool = false) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let changed = key != lastSpokenKey
+        if !force {
+            if !changed && now - lastSpokenAt < 4 { return }
+            if speech.isSpeaking && !changed { return }
+        }
+        lastSpokenAt = now
+        lastSpokenKey = key
+        try? AVAudioSession.sharedInstance().setCategory(.playback, options: [.duckOthers])
+        try? AVAudioSession.sharedInstance().setActive(true)
+        if speech.isSpeaking { speech.stopSpeaking(at: .word) }
+        speech.speak(AVSpeechUtterance(string: text))
     }
 
     /// Every change to presets and marks goes through here, so nothing waits for a "Save" button.

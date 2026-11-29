@@ -91,7 +91,9 @@ struct ContentView: View {
     /// The bottom panel: the calibration wizard when it is open, otherwise the main controls.
     @ViewBuilder
     private func mainPanel(compact: Bool, embedded: Bool) -> some View {
-        if showWizard {
+        if controller.bodyLearning != nil {
+            BodyLearningPanel(controller: controller)
+        } else if showWizard {
             CalibrationWizard(controller: controller,
                               camera: controller.camera,
                               tracker: controller.tracker,
@@ -184,6 +186,28 @@ struct PanelSwipe: ViewModifier {
                         }
                     }
             )
+    }
+}
+
+/// Solo Body calibration in progress: what to do next, and how far along it is. The same words are spoken.
+struct BodyLearningPanel: View {
+    @ObservedObject var controller: FocusController
+
+    var body: some View {
+        let state = controller.bodyLearning ?? FocusController.BodyLearning()
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Solo Body calibration").font(.headline)
+                Spacer()
+                Button(state.done ? "Close" : "Stop") { controller.stopBodyLearning() }
+            }
+            ProgressView(value: Double(state.learned.count), total: Double(FocusController.BodyLearning.target))
+            Text(state.message).font(.callout)
+            Text("Focus comes from your Face calibration, so this only works where your face can be seen (about up to 2-3 m). Marks save automatically.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(12)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
     }
 }
 
@@ -372,6 +396,13 @@ struct BottomBar: View {
                 ForEach(Subject.allCases) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
+            if !controller.focusMap.isUsable, tracker.subject == .body, controller.canLearnBodyFromFace {
+                Button { controller.startBodyLearning() } label: {
+                    Label("Solo setup: learn Body from your Face calibration", systemImage: "figure.walk")
+                        .font(.footnote)
+                }
+                .buttonStyle(.borderedProminent)
+            }
             if !controller.focusMap.isUsable {
                 Button { showWizard = true } label: {
                     Text("Add at least 2 \(tracker.subject.title.lowercased()) calibration points to enable autofocus. Tap for guided calibration.")

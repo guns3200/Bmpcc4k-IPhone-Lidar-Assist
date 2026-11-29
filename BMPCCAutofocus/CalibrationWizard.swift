@@ -101,6 +101,17 @@ struct CalibrationWizard: View {
             .pickerStyle(.segmented)
             Text("Marks are saved for this mode only, so each mode needs its own calibration.")
                 .font(.footnote).foregroundStyle(.secondary)
+            if tracker.subject == .body, controller.canLearnBodyFromFace {
+                Button {
+                    onClose()
+                    controller.startBodyLearning()
+                } label: {
+                    Label("Solo: learn Body from your Face calibration", systemImage: "figure.walk")
+                }
+                .buttonStyle(.bordered)
+                Text("Walk into frame facing the camera. The phone tells you out loud when each mark is saved.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
 
             checkRow(true, "Lens setup: \(active.name)" + (active.focalLengthMM.map { " (\($0) mm)" } ?? ""))
             if let mm = zoomMismatch {

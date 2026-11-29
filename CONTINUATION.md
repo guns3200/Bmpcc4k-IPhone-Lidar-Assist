@@ -86,6 +86,18 @@ replaced. The 20 cm offset is applied exactly as before.
   walk, untested on a real rig.**
 - **Cross-signal fusion** is limited to: size distance (confidence-weighted) + face->body ratio
   bridge + optional ARKit ego-motion. There is no second independent depth signal on an iPhone 14.
+- **Turn-proof body size**: body distance now uses max(shoulder width, torso length / learned torso-per-shoulder).
+  Turning sideways shrinks only the shoulders, so the distance holds; stepping back shrinks both. The proportion is
+  learned from square-on frames (starts 1.25, limited to 0.9-1.8). Facing the camera the value equals shoulder
+  width, so existing Body marks stay valid. Untested on device.
+- **Solo calibration voice coaching**: three target spots inside the Face map's range; spoken "step forward/back
+  about X", "right there, hold still", "got it, mark N of 3", "turn to face the camera", "complete". A mark is
+  only saved at the spot (within about 8-10 %) once both readings are steady.
+- **Solo Body calibration (learn Body from Face)**: in Body mode with no marks, "Solo setup: learn Body from your
+  Face calibration" (bottom panel and wizard step 1). The tracker also measures the same person's face each frame
+  (`pairedFaceDistance`); when body and face readings have both been steady, the focus for that spot is read from
+  the Face map and saved as a Body mark (3 marks, at least 20 % apart, only inside the Face map's range). Spoken
+  prompts via AVSpeechSynthesizer. Accuracy is limited to the Face calibration's; untested on device.
 - **Lens presets UI**: one drop-down (`LensPresetMenu.swift`) in the top bar and in Calibrate shows the active
   preset and which modes each preset is calibrated for, with New, Duplicate, Rename/focal length, Add Panasonic
   presets, and Delete (with confirmation). All preset and mark changes save automatically through

@@ -66,6 +66,9 @@ struct FocusReading {
     var viaBody = false              // face mode only: the face was lost and the body carried the estimate
     var egoForwardSpeed: Double = 0  // phone's own speed along its viewing axis, m/s (ARKit), + = forward
     var lost = false                 // the followed subject was given up on
+    /// Solo Body calibration only: the face estimate (metres, before offset) of the SAME person, measured
+    /// in the same frame as the body. nil otherwise.
+    var pairedFaceDistance: Double? = nil
 }
 
 /// Measures the distance to your subject and follows it.
@@ -164,6 +167,9 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
     /// the body only contributes how much its size CHANGES, so the hand-off itself never jumps.
     private var carryRef: (distance: Double, body: Double, torso: Double?)?
     private var lastCarryTime: TimeInterval = -100   // last time the body successfully stood in
+    private var learnFromFaceQ = false                // solo Body calibration: also measure the face
+    /// This person's torso length divided by shoulder width when facing the camera (learned; adults ~1.25).
+    private var torsoPerShoulder = 1.25
     private static let lostAfter: TimeInterval = 4.0
 
     // Object box drift guard.
@@ -220,6 +226,11 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         }
     }
 
+    /// Solo Body calibration: in Body mode, also measure the same person's face in each frame.
+    func setLearnFromFace(_ on: Bool) {
+        queue.async { [weak self] in self?.learnFromFaceQ = on }
+    }
+
     func clearTarget() {
         target = .center
         status = hasLiDAR ? "Measuring with LiDAR" : "Measuring \(subject.title.lowercased()) size"
@@ -255,6 +266,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         var confidence = 0.0
         var viaBody = false
         var state: String?    // what the status line should say right now (nil = leave it alone)
+        var pairedFace: Float?  // solo Body calibration: the same person's face estimate
     }
 
     /// The phone's own forward speed from ARKit's camera pose. Cheap, runs every frame.
@@ -293,7 +305,8 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         let reading = FocusReading(distance: distance.map(Double.init),
                                   confidence: distance == nil ? 0 : min(max(outcome.confidence, 0), 1),
                                   time: timestamp, viaBody: outcome.viaBody,
-                                  egoForwardSpeed: egoSpeed, lost: lost)
+                                  egoForwardSpeed: egoSpeed, lost: lost,
+                                  pairedFaceDistance: outcome.pairedFace.map(Double.init))
 
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
@@ -467,8 +480,22 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         if subjectQ == .face, let d = distance { lastFaceDistance = Double(d) }
 
         if subjectQ == .face, let d = distance { learnBridge(faceDistance: Double(d), frame: frame, anchor: anchor) }
-        return Outcome(distance: distance, box: best.rawBox, confidence: best.confidence * rampUp(),
-                       state: "Following \(title)")
+        var out = Outcome(distance: distance, box: best.rawBox, confidence: best.confidence * rampUp(),
+                          state: "Following \(title)")
+        if subjectQ == .body, learnFromFaceQ { out.pairedFace = pairedFace(frame, body: best.rawBox) }
+        return out
+    }
+
+    /// Solo Body calibration: the face that belongs to this body (its centre inside the body's box, grown a
+    /// little), measured with the FACE width so it matches the Face calibration. Turned heads are skipped.
+    private func pairedFace(_ frame: ARFrame, body: CGRect) -> Float? {
+        guard !lidar else { return nil }
+        let grown = body.insetBy(dx: -0.35 * body.width, dy: -0.35 * body.height)
+        let faces = detect(.face, frame: frame).filter {
+            $0.usable && grown.contains(CGPoint(x: $0.rawBox.midX, y: $0.rawBox.midY))
+        }
+        guard let face = faces.max(by: { $0.sizePx < $1.sizePx }) else { return nil }
+        return sizeDistance(sizePx: face.sizePx, frame: frame, widthM: Self.storedWidth(for: .face) / 100.0)
     }
 
     // MARK: - Face to body continuity
@@ -567,6 +594,21 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         sizeDistance(sizePx: body.sizePx, frame: frame, widthM: Self.storedWidth(for: .body) / 100.0)
     }
 
+    /// Turning only ever makes a body part look SMALLER, never bigger. So when shoulder width shrinks
+    /// but torso length does not, the person turned rather than moved away. The size used is whichever of
+    /// the two looks bigger (torso converted to "shoulder units" with this person's own proportion), so a
+    /// sideways turn holds the distance while stepping back (both shrink) still moves it. Facing the
+    /// camera the result equals plain shoulder width, so existing Body marks stay valid.
+    private func turnProofSize(shoulder: CGFloat, torso: CGFloat) -> CGFloat {
+        let ratio = Double(torso / max(shoulder, 1))
+        // Learn the proportion only from frames that look square-on (ratio near or below the current
+        // value); a sideways frame has a much larger ratio and is ignored. Slow, and kept to sane limits.
+        if ratio < torsoPerShoulder * 1.1 {
+            torsoPerShoulder = min(max(torsoPerShoulder + 0.03 * (ratio - torsoPerShoulder), 0.9), 1.8)
+        }
+        return max(shoulder, torso / CGFloat(torsoPerShoulder))
+    }
+
     private func detect(_ kind: Subject, frame: ARFrame) -> [Candidate] {
         let orientation = self.orientation
 
@@ -635,7 +677,10 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
                     let sx = (left.location.x + right.location.x) / 2, sy = (left.location.y + right.location.y) / 2
                     let hx = (lh.location.x + rh.location.x) / 2, hy = (lh.location.y + rh.location.y) / 2
                     let torso = hypot((sx - hx) * upright.width, (sy - hy) * upright.height)
-                    if torso > 8 { c.torsoPx = torso }
+                    if torso > 8 {
+                        c.torsoPx = torso
+                        c.sizePx = turnProofSize(shoulder: shoulderPx, torso: torso)
+                    }
                 }
                 out.append(c)
             }

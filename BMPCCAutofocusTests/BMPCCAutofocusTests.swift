@@ -652,3 +652,25 @@ final class LensPresetTests: XCTestCase {
         XCTAssertEqual(LensPresetMenu.summary(p), "10 mm · Face, Object calibrated")
     }
 }
+
+// MARK: - Solo Body calibration helpers
+
+final class SoloBodyCalibrationTests: XCTestCase {
+    func testTargetsSitInsideTheFaceCalibration() {
+        var face = FocusMap()
+        face.add(distance: 0.8, focus: 0.2); face.add(distance: 1.8, focus: 0.5); face.add(distance: 3.5, focus: 0.7)
+        let t = FocusController.learningTargets(for: face)
+        XCTAssertEqual(t.count, 3)
+        XCTAssertGreaterThan(t[0], 0.8); XCTAssertLessThan(t[2], 3.5)          // inside both ends
+        XCTAssertLessThan(t[0], t[1]); XCTAssertLessThan(t[1], t[2])          // near to far
+        XCTAssertEqual(FocusController.learningTargets(for: FocusMap()), [1.5, 2.2, 3.0])   // fallback
+    }
+
+    func testSpokenDistances() {
+        XCTAssertEqual(FocusController.spoken(0.5), "half a metre")
+        XCTAssertEqual(FocusController.spoken(-0.31), "30 centimetres")
+        XCTAssertEqual(FocusController.spoken(0.02), "10 centimetres")
+        XCTAssertEqual(FocusController.spoken(1.0), "1 metre")
+        XCTAssertEqual(FocusController.spoken(1.46), "1.5 metres")
+    }
+}
