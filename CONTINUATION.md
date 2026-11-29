@@ -86,7 +86,20 @@ replaced. The 20 cm offset is applied exactly as before.
   walk, untested on a real rig.**
 - **Cross-signal fusion** is limited to: size distance (confidence-weighted) + face->body ratio
   bridge + optional ARKit ego-motion. There is no second independent depth signal on an iPhone 14.
-- **Face -> body bridge**: heuristics (body must sit below the face anchor; ratio learned every 8th
+- **Landscape layout** (added after feedback that the panels covered most of the screen sideways): when the
+  screen is wider than tall, the status becomes one slim strip along the top and the controls/wizard move
+  into a narrow scrolling column on the right (about 330 pt, at most 40 % of the width). Swipe RIGHT on that
+  column (or UP on the top strip) hides it. Portrait is unchanged. **Never seen on a screen: written without
+  rendering.** First thing to check after the build: send a landscape screenshot.
+- **Video review of Face mode (child walking, turning away)** found, and these were fixed (untested on device):
+  the status line said "Following face" no matter what (now it reports the real state); a followed subject
+  was declared lost after 12 detections (~0.6 s) instead of 4 seconds; losing the subject also erased the
+  learned face/body ratio; the body fallback needed a learned ratio and otherwise froze focus (now it uses
+  ratio 1.0 at lower trust and says "approximate"); and the on-screen distance stayed up after tracking
+  dropped (now cleared). The pre-session code had no body fallback in Face mode at all.
+- **Face -> body bridge** (changed after a video review reported it not triggering): the ratio is now
+  learned on every 2nd face detection until known (was every 8th), and the body may stand in for up to
+  10 s (was 4 s). Both changes are untested on a device. Heuristics (body must sit below the face anchor; ratio learned every 8th
   face detection). Unverified with real people, multiple people, or partial bodies.
 - **Object box guard**: rejects size jumps over 1.7x or moves over 12 % of the frame per cycle (about
   70 ms), keeps the last good box and gives up after 8 rejects. Thresholds are guesses.

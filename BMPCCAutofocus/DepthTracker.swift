@@ -158,6 +158,8 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
     private var lastFaceCenter: CGPoint?
     private var lastFaceTime: TimeInterval = -100
     private var faceCycles = 0
+    private var lastSeen: TimeInterval?     // last time the subject (face OR body) was really seen
+    private static let lostAfter: TimeInterval = 4.0
 
     // Object box drift guard.
     private var lastObjectBox: CGRect?
@@ -208,6 +210,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
             self?.lockedPoint = image
             self?.tracking = true
             self?.misses = 0
+            self?.lastSeen = nil
             self?.request = nil
         }
     }
@@ -218,15 +221,21 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         queue.async { [weak self] in self?.resetTracking() }
     }
 
-    private func resetTracking() {
+    /// `keepBridge`: when a followed subject is only LOST (not changed or cleared by the user), the
+    /// learned face/body ratio and the last face position are kept, so the body can still help when the
+    /// person walks back into view.
+    private func resetTracking(keepBridge: Bool = false) {
         pendingSeed = nil
         lockedPoint = nil
         tracking = false
         misses = 0
         request = nil
         streak = 0
-        bridgeRatio = nil
-        lastFaceCenter = nil
+        lastSeen = nil
+        if !keepBridge {
+            bridgeRatio = nil
+            lastFaceCenter = nil
+        }
         lastObjectBox = nil
         objectRejects = 0
     }
@@ -239,6 +248,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         var lost = false
         var confidence = 0.0
         var viaBody = false
+        var state: String?    // what the status line should say right now (nil = leave it alone)
     }
 
     /// The phone's own forward speed from ARKit's camera pose. Cheap, runs every frame.
@@ -265,7 +275,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         let reticle = CGRect(x: 0.47, y: 0.46, width: 0.06, height: 0.08)
         let outcome = subjectQ == .object ? measureObject(frame, reticle: reticle)
                                           : measureDetected(frame, reticle: reticle)
-        if outcome.lost { resetTracking() }
+        if outcome.lost { resetTracking(keepBridge: true) }
 
         let toView = frame.displayTransform(for: orientation, viewportSize: viewportSize)
         let size = viewportSize
@@ -273,6 +283,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         let timestamp = frame.timestamp
         let distance = outcome.distance
         let lost = outcome.lost
+        let state = outcome.state
         let reading = FocusReading(distance: distance.map(Double.init),
                                   confidence: distance == nil ? 0 : min(max(outcome.confidence, 0), 1),
                                   time: timestamp, viaBody: outcome.viaBody,
@@ -285,6 +296,8 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
             if lost {
                 self.target = .center
                 self.status = "Lost subject, tap to pick again"
+            } else if let state, self.status != state {
+                self.status = state       // always says what is really happening, never a stale "Following"
             }
             self.onDistance?(reading.distance, timestamp)
             self.onMeasurement?(reading)
@@ -399,35 +412,51 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         let anchor = lockedPoint ?? lastFaceCenter ?? CGPoint(x: 0.5, y: 0.5)
         func gap(_ r: CGRect) -> CGFloat { hypot(r.midX - anchor.x, r.midY - anchor.y) }
         let best = candidates.min { gap($0.rawBox) < gap($1.rawBox) }
+        let title = subjectQ.title.lowercased()
+
+        /// Gives up on a followed subject after `lostAfter` SECONDS without seeing it (face or body).
+        /// (This used to be 12 detections, which is only about 0.6 s: far too quick for a child who turns around.)
+        func missed(_ box: CGRect, _ message: String) -> Outcome {
+            if lastSeen == nil { lastSeen = frame.timestamp }
+            let gone = frame.timestamp - (lastSeen ?? frame.timestamp)
+            return Outcome(distance: nil, box: box, lost: tracking && gone > Self.lostAfter, state: message)
+        }
 
         guard let best, !tracking || gap(best.rawBox) < 0.3 else {
-            misses += 1
             streak = 0
-            // Face mode: if the head is not visible, let the body carry the estimate (continuity).
-            if subjectQ == .face, let carried = bodyCarry(frame, anchor: anchor, reticle: reticle) { return carried }
-            // Ride out a brief dropout before giving up on a followed subject (~1 s).
-            return Outcome(distance: nil, box: reticle, lost: tracking && misses > 12)
+            // Face mode: no face found, so let the body carry the estimate (continuity).
+            if subjectQ == .face, let carried = bodyCarry(frame, anchor: anchor, reticle: reticle) {
+                lastSeen = frame.timestamp
+                return carried
+            }
+            return missed(reticle, tracking ? "Looking for \(title)…" : "Searching for \(title)…")
         }
         misses = 0
         streak += 1
         if tracking { lockedPoint = CGPoint(x: best.rawBox.midX, y: best.rawBox.midY) }
+
+        // Keep following the subject, but do not trust a misleading size (a head turned away looks
+        // narrower). That is exactly where the body takes over.
+        guard best.usable else {
+            if subjectQ == .face, let carried = bodyCarry(frame, anchor: anchor, reticle: reticle) {
+                lastSeen = frame.timestamp
+                return carried
+            }
+            return missed(best.rawBox, "Face turned: holding focus")
+        }
+
+        lastSeen = frame.timestamp
         if subjectQ == .face {
             lastFaceCenter = CGPoint(x: best.rawBox.midX, y: best.rawBox.midY)
             lastFaceTime = frame.timestamp
         }
-        // Keep following the subject, but hold focus rather than trust a misleading size.
-        // A head turned away is exactly where the body can take over.
-        guard best.usable else {
-            if subjectQ == .face, let carried = bodyCarry(frame, anchor: anchor, reticle: reticle) { return carried }
-            return Outcome(distance: nil, box: best.rawBox)
-        }
-
         let distance = lidar
             ? sampleDepth(in: centralRegion(of: best.rawBox), frame: frame)
             : sizeDistance(sizePx: best.sizePx, frame: frame)
 
         if subjectQ == .face, let d = distance { learnBridge(faceDistance: Double(d), frame: frame, anchor: anchor) }
-        return Outcome(distance: distance, box: best.rawBox, confidence: best.confidence * rampUp())
+        return Outcome(distance: distance, box: best.rawBox, confidence: best.confidence * rampUp(),
+                       state: "Following \(title)")
     }
 
     // MARK: - Face to body continuity
@@ -437,8 +466,9 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
     /// later while keeping the user's face calibration valid.
     private func learnBridge(faceDistance: Double, frame: ARFrame, anchor: CGPoint) {
         guard !lidar else { return }
+        // Until the ratio is known, try often (every 2nd detection). Afterwards just keep it fresh.
         faceCycles += 1
-        guard faceCycles % 8 == 1 else { return }
+        guard faceCycles % (bridgeRatio == nil ? 2 : 6) == 0 else { return }
         guard let body = nearestBody(frame, anchor: anchor), let bodyD = bodyDistance(body, frame: frame) else { return }
         let ratio = faceDistance / Double(bodyD)
         guard ratio > 0.4, ratio < 2.5 else { return }
@@ -446,14 +476,20 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
     }
 
     /// Face is missing or turned away: estimate from the nearest body, scaled by the learned ratio.
+    /// If the ratio was never learned (the face and shoulders were never seen together), a ratio of 1
+    /// is assumed (the default face and shoulder widths are meant to agree for an adult). That is a
+    /// rougher guess, so it is trusted less and the status says so. Holding a stale focus is worse.
     private func bodyCarry(_ frame: ARFrame, anchor: CGPoint, reticle: CGRect) -> Outcome? {
-        guard !lidar, let ratio = bridgeRatio, frame.timestamp - lastFaceTime < 4.0,
+        guard !lidar, frame.timestamp - lastFaceTime < 10.0,
               let body = nearestBody(frame, anchor: anchor), let bodyD = bodyDistance(body, frame: frame) else { return nil }
-        misses = max(0, misses - 1)     // the subject is still there, just not its face
-        // Less trusted than a face: it rests on a ratio, and fades the longer the face stays away.
-        let fade = max(0.4, 1.0 - (frame.timestamp - lastFaceTime) / 8.0)
+        let learned = bridgeRatio
+        let ratio = learned ?? 1.0
+        // Less trusted than a face, and fading the longer the face stays away.
+        let fade = max(0.35, 1.0 - (frame.timestamp - lastFaceTime) / 12.0)
+        let trust = learned == nil ? 0.4 : 0.65
         return Outcome(distance: Float(Double(bodyD) * ratio), box: body.rawBox,
-                       confidence: body.confidence * 0.65 * fade, viaBody: true)
+                       confidence: body.confidence * trust * fade, viaBody: true,
+                       state: learned == nil ? "Face lost: following body (approximate)" : "Face lost: following body")
     }
 
     private func nearestBody(_ frame: ARFrame, anchor: CGPoint) -> Candidate? {

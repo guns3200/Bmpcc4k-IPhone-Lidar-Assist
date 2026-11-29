@@ -6,6 +6,8 @@ struct CalibrationWizard: View {
     @ObservedObject var controller: FocusController
     @ObservedObject var camera: BMDCamera
     @ObservedObject var tracker: DepthTracker
+    /// true when a parent (the landscape side column) already scrolls, so the wizard must not scroll inside it.
+    var embedded = false
     var onClose: () -> Void
 
     private enum Step: Equatable { case check, lensTest, mark(Int), done }
@@ -32,11 +34,15 @@ struct CalibrationWizard: View {
             Text(title).font(.headline)
             ProgressView(value: Double(stepNumber), total: Double(stepCount))
 
-            ScrollView {
-                content
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            if embedded {
+                content.frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                ScrollView {
+                    content
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 340)
             }
-            .frame(maxHeight: 340)
         }
         .padding(12)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))

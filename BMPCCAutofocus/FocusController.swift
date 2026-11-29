@@ -177,7 +177,10 @@ final class FocusController: ObservableObject {
         let map = focusMap
         let slope = engine.ready ? map.slope(atInverse: engine.x) : 0.5
         let ego = (useCameraMotion && z != nil) ? m.egoForwardSpeed * engine.x * engine.x : 0
-        guard let out = engine.update(time: m.time, z: z, confidence: m.confidence, slope: slope, egoRate: ego) else { return }
+        guard let out = engine.update(time: m.time, z: z, confidence: m.confidence, slope: slope, egoRate: ego) else {
+            clearEstimate("Subject lost: holding focus.")     // nothing to show: never leave an old number up as if live
+            return
+        }
 
         // Outside the calibrated range the focus is a guess: no prediction, lower confidence, a note.
         let outside = map.isUsable ? map.outsideFraction(forInverse: out.smoothed) : 0
@@ -202,6 +205,10 @@ final class FocusController: ObservableObject {
 
     /// Only touches @Published values when the displayed result would actually change.
     private func publish(_ out: EngineOutput, outside: Double, map: FocusMap, viaBody body: Bool) {
+        if out.state == .lost {                // no reading for 1.5 s: the number on screen would be stale
+            clearEstimate("Subject lost: holding focus.")
+            return
+        }
         let shown = 1.0 / max(out.smoothed, 0.02)
         if let d = distance { if abs(d - shown) / shown > 0.01 { distance = shown } } else { distance = shown }
 
@@ -220,6 +227,16 @@ final class FocusController: ObservableObject {
             note = "Face not visible: following the body."
         }
         if note != rangeNote { rangeNote = note }
+    }
+
+    /// Clears the distance, confidence and trend so the screen never shows an old estimate as if it were live.
+    /// (Focus itself holds at its last safe value; it does not move.)
+    private func clearEstimate(_ note: String) {
+        if distance != nil { distance = nil }
+        if confidence != 0 { confidence = 0; lastShownConfidence = 0 }
+        if trend != .unknown { trend = .unknown }
+        if viaBody { viaBody = false }
+        if rangeNote != note { rangeNote = note }
     }
 
     /// The previous live loop, unchanged: median-5 -> low-pass in 1/d -> map -> dead zone -> rate limit.

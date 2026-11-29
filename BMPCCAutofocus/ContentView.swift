@@ -63,33 +63,14 @@ struct ContentView: View {
                 .ignoresSafeArea()
             ReticleOverlay(tracker: controller.tracker, active: controller.autofocusOn)
                 .allowsHitTesting(false)
-            VStack {
-                TopBar(controller: controller, camera: controller.camera, tracker: controller.tracker)
-                    .modifier(PanelSwipe(hidden: $panelsHidden))
-                    .offset(y: panelsHidden ? -260 : 0)
-                    .opacity(panelsHidden ? 0 : 1)
-                    .allowsHitTesting(!panelsHidden)
-                Spacer()
-                Group {
-                    if showWizard {
-                        CalibrationWizard(controller: controller,
-                                          camera: controller.camera,
-                                          tracker: controller.tracker,
-                                          onClose: { showWizard = false })
-                    } else {
-                        BottomBar(controller: controller,
-                                  tracker: controller.tracker,
-                                  showCamera: $showCamera,
-                                  showCalibration: $showCalibration,
-                                  showWizard: $showWizard)
-                            .modifier(PanelSwipe(hidden: $panelsHidden))
-                    }
+            // The panels live in their own layer so the camera view keeps its full-screen coordinates.
+            GeometryReader { geo in
+                if geo.size.width > geo.size.height {
+                    landscapePanels(geo.size)
+                } else {
+                    portraitPanels
                 }
-                .offset(y: panelsHidden ? 360 : 0)
-                .opacity(panelsHidden ? 0 : 1)
-                .allowsHitTesting(!panelsHidden)
             }
-            .padding()
             .animation(.easeInOut(duration: 0.25), value: panelsHidden)
 
             if panelsHidden {
@@ -104,28 +85,129 @@ struct ContentView: View {
                              onGuide: { showCalibration = false; showWizard = true })
         }
     }
+
+    // MARK: Layouts
+
+    /// The bottom panel: the calibration wizard when it is open, otherwise the main controls.
+    @ViewBuilder
+    private func mainPanel(compact: Bool, embedded: Bool) -> some View {
+        if showWizard {
+            CalibrationWizard(controller: controller,
+                              camera: controller.camera,
+                              tracker: controller.tracker,
+                              embedded: embedded,
+                              onClose: { showWizard = false })
+        } else {
+            BottomBar(controller: controller,
+                      tracker: controller.tracker,
+                      compact: compact,
+                      showCamera: $showCamera,
+                      showCalibration: $showCalibration,
+                      showWizard: $showWizard)
+        }
+    }
+
+    /// Phone held upright: status on top, controls along the bottom (as before).
+    private var portraitPanels: some View {
+        VStack {
+            TopBar(controller: controller, camera: controller.camera, tracker: controller.tracker, compact: false)
+                .modifier(PanelSwipe(hidden: $panelsHidden, edge: .top))
+                .offset(y: panelsHidden ? -260 : 0)
+                .opacity(panelsHidden ? 0 : 1)
+                .allowsHitTesting(!panelsHidden)
+            Spacer()
+            mainPanel(compact: false, embedded: false)
+                .modifier(PanelSwipe(hidden: $panelsHidden, edge: .top))
+                .offset(y: panelsHidden ? 360 : 0)
+                .opacity(panelsHidden ? 0 : 1)
+                .allowsHitTesting(!panelsHidden)
+        }
+        .padding()
+    }
+
+    /// Phone on its side (how it sits on the rig): a slim status strip along the top and the controls
+    /// in a narrow column on the right, so most of the picture stays clear.
+    private func landscapePanels(_ size: CGSize) -> some View {
+        let columnWidth = min(330, size.width * 0.40)
+        return HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 0) {
+                TopBar(controller: controller, camera: controller.camera, tracker: controller.tracker, compact: true)
+                    .modifier(PanelSwipe(hidden: $panelsHidden, edge: .top))
+                    .offset(y: panelsHidden ? -200 : 0)
+                    .opacity(panelsHidden ? 0 : 1)
+                    .allowsHitTesting(!panelsHidden)
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                SidePanel(maxHeight: size.height - 16) {
+                    mainPanel(compact: true, embedded: true)
+                }
+                .frame(width: columnWidth)
+                .modifier(PanelSwipe(hidden: $panelsHidden, edge: .trailing))
+                .offset(x: panelsHidden ? columnWidth + 40 : 0)
+                .opacity(panelsHidden ? 0 : 1)
+                .allowsHitTesting(!panelsHidden)
+            }
+        }
+        .padding(8)
+    }
 }
 
-/// Swipe up (a mostly vertical drag of at least 40 points) hides the panels. It is a simultaneous
-/// gesture, so buttons, pickers and sliders inside the panel keep working, and it is only attached
-/// to the panels, never to the camera view, so tap-to-track is untouched.
+/// Hides the panels with a swipe: UP on the top or bottom panels, or to the RIGHT (towards the edge)
+/// on the side column in landscape. It is a simultaneous gesture, so buttons, pickers and sliders
+/// inside the panel keep working, and it is only attached to the panels, never to the camera view,
+/// so tap-to-track is untouched. Horizontal swipes do not clash with the column's vertical scrolling.
 struct PanelSwipe: ViewModifier {
+    enum Side { case top, trailing }
     @Binding var hidden: Bool
+    var edge: Side = .top
 
     func body(content: Content) -> some View {
         content
-            .overlay(alignment: .top) {
-                Capsule().fill(Color.secondary.opacity(0.5)).frame(width: 36, height: 4).padding(.top, 4)
+            .overlay(alignment: edge == .top ? .top : .leading) {
+                Capsule().fill(Color.secondary.opacity(0.5))
+                    .frame(width: edge == .top ? 36 : 4, height: edge == .top ? 4 : 36)
+                    .padding(edge == .top ? .top : .leading, 4)
                     .allowsHitTesting(false)
             }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 30)
                     .onEnded { g in
-                        if g.translation.height < -40, abs(g.translation.height) > abs(g.translation.width) * 1.5 {
-                            hidden = true
+                        switch edge {
+                        case .top:
+                            if g.translation.height < -40, abs(g.translation.height) > abs(g.translation.width) * 1.5 { hidden = true }
+                        case .trailing:
+                            if g.translation.width > 50, abs(g.translation.width) > abs(g.translation.height) * 1.5 { hidden = true }
                         }
                     }
             )
+    }
+}
+
+/// Reports a view's height up to SidePanel. (Outside SidePanel because generic types cannot hold static stored properties.)
+private struct PanelHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// A scrolling column that is only as tall as its content, up to `maxHeight`. (A plain ScrollView
+/// would stretch to full height and swallow taps meant for the camera view.)
+struct SidePanel<Content: View>: View {
+    let maxHeight: CGFloat
+    @ViewBuilder var content: Content
+    @State private var contentHeight: CGFloat = 220
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            content.background(
+                GeometryReader { Color.clear.preference(key: PanelHeightKey.self, value: $0.size.height) }
+            )
+        }
+        .frame(height: min(max(contentHeight, 60), maxHeight))
+        .onPreferenceChange(PanelHeightKey.self) { contentHeight = $0 }
     }
 }
 
@@ -189,8 +271,44 @@ struct TopBar: View {
     @ObservedObject var controller: FocusController
     @ObservedObject var camera: BMDCamera
     @ObservedObject var tracker: DepthTracker
+    var compact = false
+
+    /// Status, errors and warnings on one line (landscape), most important last so it is not cut off.
+    private var notesLine: String {
+        [tracker.status, camera.lastError, controller.warning, controller.rangeNote]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+    private var hasProblem: Bool {
+        camera.lastError != nil || controller.warning != nil || controller.rangeNote != nil
+    }
 
     var body: some View {
+        if compact { compactBody } else { fullBody }
+    }
+
+    private var compactBody: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 10) {
+                Label(cameraText, systemImage: camera.state == .connected ? "link" : "link.badge.plus")
+                    .lineLimit(1)
+                Text(controller.activeProfile.name).lineLimit(1).foregroundStyle(.secondary)
+                Text(String(format: "focus %.3f", controller.commandedFocus)).monospacedDigit()
+                Spacer(minLength: 4)
+                Text(controller.estimateText).monospacedDigit().font(.headline)
+                if controller.distance != nil {
+                    Text("\(tracker.hasLiDAR ? "measured" : "estimate"), \(EstimateFormat.reliability(controller.confidence)) · \(controller.trend.label)")
+                        .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .font(.footnote)
+            Text(notesLine).font(.caption2).lineLimit(2)
+                .foregroundStyle(hasProblem ? Color.orange : Color.secondary)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var fullBody: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Label(cameraText, systemImage: camera.state == .connected ? "link" : "link.badge.plus")
@@ -240,6 +358,7 @@ struct TopBar: View {
 struct BottomBar: View {
     @ObservedObject var controller: FocusController
     @ObservedObject var tracker: DepthTracker
+    var compact = false
     @Binding var showCamera: Bool
     @Binding var showCalibration: Bool
     @Binding var showWizard: Bool
@@ -258,26 +377,35 @@ struct BottomBar: View {
                         .multilineTextAlignment(.center)
                 }
             }
-            HStack(spacing: 10) {
-                Button { showCamera = true } label: { Label("Camera", systemImage: "camera") }
-                    .buttonStyle(.bordered)
-                Button { showCalibration = true } label: { Label("Calibrate", systemImage: "slider.horizontal.3") }
-                    .buttonStyle(.bordered)
-                if tracker.target == .tracked {
-                    Button { tracker.clearTarget() } label: { Label("Centre", systemImage: "scope") }
+            // Narrow side column (landscape): the AF switch gets its own row so nothing is squeezed.
+            VStack(spacing: 8) {
+                HStack(spacing: compact ? 6 : 10) {
+                    Button { showCamera = true } label: { Label("Camera", systemImage: "camera") }
                         .buttonStyle(.bordered)
+                    Button { showCalibration = true } label: { Label("Calibrate", systemImage: "slider.horizontal.3") }
+                        .buttonStyle(.bordered)
+                    if tracker.target == .tracked {
+                        Button { tracker.clearTarget() } label: { Label("Centre", systemImage: "scope") }
+                            .buttonStyle(.bordered)
+                    }
+                    if !compact { Spacer() }
+                    if !compact { afSwitch }
                 }
-                Spacer()
-                Toggle(isOn: $controller.autofocusOn) { Text("AF").font(.headline) }
-                    .toggleStyle(.button)
-                    .tint(.green)
-                    .disabled(!controller.focusMap.isUsable || controller.camera.state != .connected)
+                .controlSize(compact ? .small : .regular)
+                if compact { afSwitch.frame(maxWidth: .infinity, alignment: .trailing) }
             }
             Text(tracker.hint)
                 .font(.caption).foregroundStyle(.secondary)
         }
         .padding(12)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var afSwitch: some View {
+        Toggle(isOn: $controller.autofocusOn) { Text("AF").font(.headline) }
+            .toggleStyle(.button)
+            .tint(.green)
+            .disabled(!controller.focusMap.isUsable || controller.camera.state != .connected)
     }
 }
 
