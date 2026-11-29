@@ -156,6 +156,11 @@ struct FocusProfile: Codable, Equatable, Identifiable {
     var map = FocusMap()                       // calibration for Face (the original single map)
     var otherMaps: [String: FocusMap]? = nil   // calibration for Body / Animal / Object
 
+    /// Which tracking modes have enough marks to focus (for the preset list).
+    var calibratedModes: [String] {
+        ["face", "body", "animal", "object"].filter { map(for: $0).isUsable }
+    }
+
     /// Each tracking mode measures distance differently, so each keeps its own marks.
     func map(for subject: String) -> FocusMap {
         subject == "face" ? map : (otherMaps?[subject] ?? FocusMap())
@@ -195,6 +200,26 @@ struct ProfileLibrary: Codable, Equatable {
         let p = FocusProfile(name: name, focalLengthMM: focalLengthMM)
         profiles.append(p)
         activeID = p.id
+    }
+
+    mutating func renameActive(_ name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, let i = profiles.firstIndex(where: { $0.id == activeID }) else { return }
+        profiles[i].name = trimmed
+    }
+
+    mutating func setActiveFocalLength(_ mm: Int?) {
+        guard let i = profiles.firstIndex(where: { $0.id == activeID }) else { return }
+        profiles[i].focalLengthMM = mm.flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    /// Copies the active preset, marks and all, and makes the copy active (handy for a similar lens).
+    mutating func duplicateActive() {
+        var copy = active
+        copy.id = UUID()
+        copy.name = active.name + " copy"
+        profiles.append(copy)
+        activeID = copy.id
     }
 
     mutating func removeActive() {

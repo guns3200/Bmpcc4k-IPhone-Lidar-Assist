@@ -22,6 +22,10 @@ final class BMDCamera: NSObject, ObservableObject {
     @Published private(set) var reportedFocus: Double?
     /// Focal length in mm the camera last reported, if the lens/adapter provides it.
     @Published private(set) var reportedZoomMM: Int?
+    /// Lens name and focus distance as text, IF the camera broadcasts them (not confirmed for every
+    /// lens or adapter). Shown for diagnosis only; they never move the lens.
+    @Published private(set) var reportedLensType: String?
+    @Published private(set) var reportedLensDistance: String?
     @Published private(set) var lastError: String?
 
     private lazy var central = CBCentralManager(delegate: self, queue: .main)
@@ -98,6 +102,8 @@ final class BMDCamera: NSObject, ObservableObject {
         connectedName = nil
         reportedFocus = nil
         reportedZoomMM = nil
+        reportedLensType = nil
+        reportedLensDistance = nil
         pendingFocus = nil
         writeInFlight = false
     }
@@ -190,6 +196,8 @@ extension BMDCamera: CBPeripheralDelegate {
         guard characteristic.uuid == Self.incomingControl, let data = characteristic.value else { return }
         if let focus = BMDProtocol.focusValue(in: data) { reportedFocus = focus }
         if let mm = BMDProtocol.zoomMM(in: data), mm > 0 { reportedZoomMM = mm }
+        if let name = BMDProtocol.lensType(in: data), name != reportedLensType { reportedLensType = name }
+        if let dist = BMDProtocol.lensDistance(in: data), dist != reportedLensDistance { reportedLensDistance = dist }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {

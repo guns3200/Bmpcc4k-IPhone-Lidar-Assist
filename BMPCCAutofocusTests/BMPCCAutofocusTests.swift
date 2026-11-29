@@ -591,3 +591,64 @@ final class EstimateFormatTests: XCTestCase {
         XCTAssertEqual(EstimateFormat.reliability(0.2), "low")
     }
 }
+
+// MARK: - Lens metadata (diagnostic only)
+
+final class LensMetadataTests: XCTestCase {
+    private func packet(category: UInt8, parameter: UInt8, type: UInt8, payload: [UInt8]) -> Data {
+        var b: [UInt8] = [0xFF, UInt8(4 + payload.count), 0x00, 0x00, category, parameter, type, 0x00] + payload
+        while b.count % 4 != 0 { b.append(0) }
+        return Data(b)
+    }
+
+    func testReadsLensNameAndDistanceText() {
+        let name = packet(category: 12, parameter: 9, type: 5, payload: Array("Sigma 18-35mm".utf8))
+        let dist = packet(category: 12, parameter: 12, type: 5, payload: Array("1.2m".utf8) + [0])
+        XCTAssertEqual(BMDProtocol.lensType(in: name), "Sigma 18-35mm")
+        XCTAssertEqual(BMDProtocol.lensDistance(in: dist), "1.2m")
+        XCTAssertNil(BMDProtocol.lensDistance(in: name))
+        XCTAssertNil(BMDProtocol.focusValue(in: dist))       // never mistaken for a focus command
+    }
+
+    func testDistanceTextFormats() {
+        XCTAssertEqual(BMDProtocol.metres(fromLensDistance: "1.2m")!, 1.2, accuracy: 1e-9)
+        XCTAssertEqual(BMDProtocol.metres(fromLensDistance: "1200mm")!, 1.2, accuracy: 1e-9)
+        XCTAssertEqual(BMDProtocol.metres(fromLensDistance: "120 cm")!, 1.2, accuracy: 1e-9)
+        XCTAssertEqual(BMDProtocol.metres(fromLensDistance: "4ft")!, 1.2192, accuracy: 1e-9)
+        XCTAssertEqual(BMDProtocol.metres(fromLensDistance: "Inf"), .infinity)
+        XCTAssertNil(BMDProtocol.metres(fromLensDistance: "unknown"))
+        XCTAssertNil(BMDProtocol.metres(fromLensDistance: "1.2parsecs"))
+    }
+}
+
+// MARK: - Lens presets
+
+final class LensPresetTests: XCTestCase {
+    func testRenameDuplicateAndFocalLength() {
+        var lib = ProfileLibrary()
+        lib.updateActive(subject: "face") { $0.add(distance: 1, focus: 0.3); $0.add(distance: 2, focus: 0.5) }
+        lib.renameActive("  Panasonic 7-14 @ 10  ")
+        XCTAssertEqual(lib.active.name, "Panasonic 7-14 @ 10")
+        lib.renameActive("   ")                                   // empty names are ignored
+        XCTAssertEqual(lib.active.name, "Panasonic 7-14 @ 10")
+        lib.setActiveFocalLength(10)
+        XCTAssertEqual(lib.active.focalLengthMM, 10)
+        let original = lib.active
+        lib.duplicateActive()
+        XCTAssertEqual(lib.profiles.count, 2)
+        XCTAssertNotEqual(lib.active.id, original.id)
+        XCTAssertEqual(lib.active.name, "Panasonic 7-14 @ 10 copy")
+        XCTAssertEqual(lib.active.map, original.map)              // marks copied
+        lib.updateActive(subject: "face") { $0.removeAll() }      // editing the copy...
+        XCTAssertEqual(lib.profiles.first { $0.id == original.id }!.map, original.map)   // ...leaves the original
+    }
+
+    func testSummaryShowsWhatIsCalibrated() {
+        var p = FocusProfile(name: "Test", focalLengthMM: 10)
+        XCTAssertEqual(LensPresetMenu.summary(p), "10 mm · Not calibrated yet")
+        p.update(subject: "object") { $0.add(distance: 1, focus: 0.3); $0.add(distance: 2.5, focus: 0.6) }
+        p.update(subject: "face") { $0.add(distance: 1, focus: 0.3); $0.add(distance: 2, focus: 0.5) }
+        XCTAssertEqual(p.calibratedModes, ["face", "object"])
+        XCTAssertEqual(LensPresetMenu.summary(p), "10 mm · Face, Object calibrated")
+    }
+}

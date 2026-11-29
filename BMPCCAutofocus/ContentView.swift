@@ -292,7 +292,8 @@ struct TopBar: View {
             HStack(spacing: 10) {
                 Label(cameraText, systemImage: camera.state == .connected ? "link" : "link.badge.plus")
                     .lineLimit(1).layoutPriority(-2)
-                Text(controller.activeProfile.name).lineLimit(1).foregroundStyle(.secondary).layoutPriority(-1)
+                LensPresetMenu(controller: controller, reportedMM: camera.reportedZoomMM, style: .topBar)
+                    .layoutPriority(-1)
                 Text(String(format: "focus %.3f", controller.commandedFocus)).monospacedDigit().fixedSize()
                 Spacer(minLength: 4)
                 Text(controller.estimateText).monospacedDigit().font(.headline).fixedSize()
@@ -323,7 +324,7 @@ struct TopBar: View {
                 }
             }
             HStack {
-                Text(controller.activeProfile.name)
+                LensPresetMenu(controller: controller, reportedMM: camera.reportedZoomMM, style: .topBar)
                 if controller.autoSwitchByZoom, let mm = camera.reportedZoomMM { Text("\(mm) mm") }
                 Spacer()
                 Text(String(format: "focus %.3f", controller.commandedFocus)).monospacedDigit()
@@ -442,6 +443,12 @@ struct CameraSheet: View {
     @ObservedObject var camera: BMDCamera
     @Environment(\.dismiss) private var dismiss
 
+    private var lensDistanceText: String {
+        guard let raw = camera.reportedLensDistance else { return "not reported" }
+        guard let m = BMDProtocol.metres(fromLensDistance: raw) else { return raw }
+        return m.isInfinite ? "\(raw) (infinity)" : "\(raw) (\(String(format: "%.2f", m)) m)"
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -453,6 +460,16 @@ struct CameraSheet: View {
                     Section("Connected") {
                         Text(camera.connectedName ?? "Blackmagic camera")
                         Button("Disconnect", role: .destructive) { camera.disconnect() }
+                    }
+                    // Diagnostic: does this camera + lens report its own focus distance? If it does, a
+                    // future version could program a lens automatically (no tape measure).
+                    Section("What the camera reports about the lens") {
+                        LabeledContent("Lens", value: camera.reportedLensType ?? "not reported")
+                        LabeledContent("Focal length", value: camera.reportedZoomMM.map { "\($0) mm" } ?? "not reported")
+                        LabeledContent("Focus position", value: camera.reportedFocus.map { String(format: "%.3f", $0) } ?? "not reported")
+                        LabeledContent("Focus distance", value: lensDistanceText)
+                        Text("Turn the focus ring or drag the focus slider and watch Focus distance. If it changes with focus, tell the developer: it means this lens could be calibrated automatically.")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
                 Section("Cameras found") {
@@ -484,11 +501,13 @@ struct CalibrationSheet: View {
     var onGuide: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var focus: Double = 0.5
-    @State private var showNewSetup = false
-    @State private var newName = ""
-    @State private var newMM = ""
     @State private var backupMessage: String?
     @State private var showRestoreConfirm = false
+
+    private var savedText: String {
+        guard let t = controller.lastSaved else { return "Presets and marks save automatically after every change." }
+        return "Saved automatically at " + t.formatted(date: .omitted, time: .shortened) + "."
+    }
 
     var body: some View {
         NavigationStack {
@@ -501,26 +520,16 @@ struct CalibrationSheet: View {
                     Text("Walks you through it one step at a time.")
                 }
 
-                Section("Lens setup") {
-                    Picker("Active", selection: Binding(get: { controller.library.activeID },
-                                                        set: { controller.selectProfile($0) })) {
-                        ForEach(controller.library.profiles) { p in
-                            Text(p.focalLengthMM.map { "\(p.name) (\($0) mm)" } ?? p.name).tag(p.id)
-                        }
-                    }
+                Section {
+                    LensPresetMenu(controller: controller, reportedMM: camera.reportedZoomMM, style: .row)
                     if let mm = camera.reportedZoomMM {
                         Text("Camera reports \(mm) mm").font(.footnote).foregroundStyle(.secondary)
                     }
-                    Toggle("Switch by camera's zoom reading", isOn: $controller.autoSwitchByZoom)
-                    Button("New setup…") {
-                        newName = ""
-                        newMM = camera.reportedZoomMM.map(String.init) ?? ""
-                        showNewSetup = true
-                    }
-                    Button("Add Panasonic 7-14mm setups") { controller.addPanasonic7to14Presets() }
-                    if controller.library.profiles.count > 1 {
-                        Button("Delete this setup", role: .destructive) { controller.deleteActiveProfile() }
-                    }
+                    Toggle("Switch preset by camera's zoom reading", isOn: $controller.autoSwitchByZoom)
+                } header: {
+                    Text("Lens preset")
+                } footer: {
+                    Text(savedText)
                 }
 
                 Section {
@@ -644,12 +653,6 @@ struct CalibrationSheet: View {
                     Text("Feeds the phone's own forward movement into the prediction. Untested on a real rig; leave off on a tripod.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-            }
-            .alert("New lens setup", isPresented: $showNewSetup) {
-                TextField("Name, e.g. Sigma 18-35 at 24 mm", text: $newName)
-                TextField("Focal length in mm (zoom lenses)", text: $newMM).keyboardType(.numberPad)
-                Button("Add") { controller.addProfile(name: newName, focalLengthMM: Int(newMM)) }
-                Button("Cancel", role: .cancel) {}
             }
             .navigationTitle("Calibrate")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }

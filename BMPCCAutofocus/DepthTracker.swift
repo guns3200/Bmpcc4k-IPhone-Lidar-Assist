@@ -162,7 +162,8 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
     private var lastFaceDistance: Double?   // last good face estimate, metres (before the mount offset)
     /// Set at the moment the body takes over: (distance it took over at, body estimate then). After that
     /// the body only contributes how much its size CHANGES, so the hand-off itself never jumps.
-    private var carryRef: (distance: Double, body: Double)?
+    private var carryRef: (distance: Double, body: Double, torso: Double?)?
+    private var lastCarryTime: TimeInterval = -100   // last time the body successfully stood in
     private static let lostAfter: TimeInterval = 4.0
 
     // Object box drift guard.
@@ -410,6 +411,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         var sizePx: CGFloat    // the width used for the distance estimate
         var usable = true      // false when the size would mislead (for example a turned head)
         var confidence = 0.8   // detector confidence combined with size and pose, 0...1
+        var torsoPx: CGFloat?  // body only: shoulders-to-hips length, if the hips are visible
     }
 
     private func measureDetected(_ frame: ARFrame, reticle: CGRect) -> Outcome {
@@ -494,13 +496,29 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
     /// face distance, because a change of posture can change shoulder width a lot without the person
     /// moving. When there is no recent face to anchor to, the learned ratio (or 1.0, "approximate") is used.
     private func bodyCarry(_ frame: ARFrame, anchor: CGPoint, reticle: CGRect) -> Outcome? {
-        guard !lidar, frame.timestamp - lastFaceTime < 10.0,
+        // Allowed within 10 s of the last good face, OR for as long as the body has been followed without
+        // a break (clip 2: someone looking down at a phone for more than 10 s is still the same person).
+        let recentFace = frame.timestamp - lastFaceTime < 10.0
+        let unbroken = carryRef != nil && frame.timestamp - lastCarryTime < 1.5
+        guard !lidar, recentFace || unbroken,
               let body = nearestBody(frame, anchor: anchor), let bodyF = bodyDistance(body, frame: frame) else { return nil }
         let bodyD = Double(bodyF)
         var approximate = false
         var estimate: Double
-        if let ref = carryRef {
-            estimate = ref.distance * bodyD / max(ref.body, 0.05)        // relative change only
+        let torsoNow = body.torsoPx.map(Double.init)
+        if var ref = carryRef {
+            // Clip 3: turning sideways narrows the shoulders and read about 25 % too far. Torso length
+            // (shoulders to hips) does not change when someone turns, so it is used whenever both the
+            // reference and the current frame have it; shoulder width otherwise.
+            if let t0 = ref.torso, let t = torsoNow, t > 0 {
+                estimate = ref.distance * t0 / t
+            } else {
+                estimate = ref.distance * bodyD / max(ref.body, 0.05)    // relative change only
+            }
+            if ref.torso == nil, let t = torsoNow {
+                ref.torso = t * estimate / ref.distance                 // start using torso without a jump
+                carryRef = ref
+            }
         } else {
             if let face = lastFaceDistance, frame.timestamp - lastFaceTime < 1.5 {
                 estimate = face                                         // seamless hand-off
@@ -510,16 +528,21 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
                 estimate = bodyD
                 approximate = true
             }
-            carryRef = (estimate, bodyD)
+            carryRef = (estimate, bodyD, torsoNow)
         }
         if let face = lastFaceDistance {
             estimate = min(max(estimate, face / 1.6), face * 1.6)
         }
-        // Less trusted than a face, and fading the longer the face stays away.
-        let fade = max(0.35, 1.0 - (frame.timestamp - lastFaceTime) / 12.0)
-        let trust = approximate ? 0.4 : 0.65
+        // Less trusted than a face, and a little less the longer the face stays away, but never below the
+        // engine's 0.30 cut-off. (Clip 2: the old fade dropped body readings under the cut-off after about
+        // 5 s, so the engine ignored a body it could plainly see and reported "Subject lost".)
+        let fade = max(0.6, 1.0 - (frame.timestamp - lastFaceTime) / 20.0)
+        let trust = approximate ? 0.45 : 0.7
+        let confidence = max(approximate ? 0.32 : 0.36, min(body.confidence, 1.0) * trust * fade)
+        lastCarryTime = frame.timestamp
+        lastFaceCenter = CGPoint(x: body.rawBox.midX, y: body.rawBox.midY)   // follow the person as they move
         return Outcome(distance: Float(estimate), box: body.rawBox,
-                       confidence: body.confidence * trust * fade, viaBody: true,
+                       confidence: confidence, viaBody: true,
                        state: approximate ? "Face lost: following body (approximate)" : "Face lost: following body")
     }
 
@@ -607,6 +630,13 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
                 let box = CGRect(x: x0, y: y0, width: max(x1 - x0, 0.02), height: max(y1 - y0, 0.02))
                 var c = Candidate(rawBox: raw(box), sizePx: shoulderPx)
                 c.confidence = Double(min(left.confidence, right.confidence)) * sizeFactor(shoulderPx)
+                // Torso length does not shrink when the person turns sideways (shoulder width does).
+                if let lh = points[.leftHip], let rh = points[.rightHip], lh.confidence > 0.3, rh.confidence > 0.3 {
+                    let sx = (left.location.x + right.location.x) / 2, sy = (left.location.y + right.location.y) / 2
+                    let hx = (lh.location.x + rh.location.x) / 2, hy = (lh.location.y + rh.location.y) / 2
+                    let torso = hypot((sx - hx) * upright.width, (sy - hy) * upright.height)
+                    if torso > 8 { c.torsoPx = torso }
+                }
                 out.append(c)
             }
             return out

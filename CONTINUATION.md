@@ -86,6 +86,30 @@ replaced. The 20 cm offset is applied exactly as before.
   walk, untested on a real rig.**
 - **Cross-signal fusion** is limited to: size distance (confidence-weighted) + face->body ratio
   bridge + optional ARKit ego-motion. There is no second independent depth signal on an iPhone 14.
+- **Lens presets UI**: one drop-down (`LensPresetMenu.swift`) in the top bar and in Calibrate shows the active
+  preset and which modes each preset is calibrated for, with New, Duplicate, Rename/focal length, Add Panasonic
+  presets, and Delete (with confirmation). All preset and mark changes save automatically through
+  `FocusController.persist()`, and Calibrate shows when it last saved. Storage format unchanged.
+- **Lens metadata diagnostic (added on request "make programming lenses easy")**: the Blackmagic protocol has
+  metadata group 12 with Lens Type (12.9) and Lens Distance (12.12) as text. The app now reads them if the camera
+  broadcasts them and shows them in the Camera sheet ("What the camera reports about the lens"); they never drive
+  focus. It is NOT known whether the BMPCC 4K sends Lens Distance over Bluetooth for the Panasonic 7-14 or the
+  Sigma 18-35 via Metabones. If it does, and it changes with focus, the next step is automatic lens programming:
+  sweep focus 0..1, record the reported distance at each step, and build the focus map with no tape measure.
+  No public data maps the camera's 0..1 focus value to distance for a given lens, so presets cannot be sourced.
+- **Clip 12:41 (adult walking in and out, approach, retreat, back turned)**: face tracking 2.9 m -> 1.4 m with
+  focus 0.82 -> 0.69 followed well; body hand-off while walking away with the back turned tracked 1.4 -> 1.9 m.
+  Weak spot: turning SIDEWAYS on the body read about 25 % too far (2.9 m -> 3.5-3.75 m), because shoulders
+  look narrower side-on. Fixed (untested): the hand-off uses torso length (shoulders to hips), which does not
+  change with turning, whenever the hips are visible. Not changed, by design: a person entering in profile with
+  no recent face holds focus; and in untapped Face mode, once the person leaves, another face (a child at the
+  frame edge, 3.75 m) is picked up. Tap a face to lock onto one person.
+- **Field clip 1, second take (adult seated, looking down at a phone; also serves as clip 2)**: the
+  orientation fix WORKED. Face and body swapped many times and focus stayed 0.756-0.797 (distance 1.6-2.1 m)
+  with no jumps. Still-subject wobble about +/-0.01 focus across swaps. Remaining bug: after about 5 s on the
+  body, its confidence faded below the engine's 0.30 cut-off, so readings were ignored ("Subject lost" with
+  a green body box). Fixed (untested): confidence floor 0.36 (0.32 approximate), gentler fade, and the
+  hand-off continues for as long as the body is followed without a break, not only 10 s after the face.
 - **Field clip 1 (face to body hand-off)**: face tracking steady (1.5-2.2 m, focus 0.74-0.80), the status line
   was truthful, the landscape strip no longer wrapped. But the body fallback NEVER engaged ("Face turned:
   holding focus" with the back of the head showing). Root cause: `nearestBody` required the body to be

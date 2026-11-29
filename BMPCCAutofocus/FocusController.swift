@@ -32,6 +32,8 @@ final class FocusController: ObservableObject {
     /// Set when the subject is outside the calibrated range or the body is standing in for the face.
     @Published private(set) var rangeNote: String?
     @Published private(set) var viaBody = false
+    /// When presets or marks were last written to storage (they save automatically on every change).
+    @Published private(set) var lastSaved: Date?
 
     /// New in this version. Keys are new; existing saved settings are not touched.
     /// Anticipate subject motion by about 0.1 s (always corrected by the next reading).
@@ -334,18 +336,18 @@ final class FocusController: ObservableObject {
         library.updateActive(subject: tracker.subject.rawValue) {
             $0.add(distance: d, focus: focus, confirmed: confirmed, quality: quality)
         }
-        ProfileStore.save(library)
+        persist()
         return .recorded(distance: d)
     }
 
     func removePoint(_ id: UUID) {
         library.updateActive(subject: tracker.subject.rawValue) { $0.remove(id: id) }
-        ProfileStore.save(library)
+        persist()
     }
 
     func resetCalibration() {
         library.updateActive(subject: tracker.subject.rawValue) { $0.removeAll() }
-        ProfileStore.save(library)
+        persist()
         autofocusOn = false
     }
 
@@ -367,7 +369,7 @@ final class FocusController: ObservableObject {
               restored.profiles.contains(where: { $0.id == restored.activeID }) else { return false }
         autofocusOn = false
         library = restored
-        ProfileStore.save(restored)
+        persist()
         return true
     }
 
@@ -376,14 +378,14 @@ final class FocusController: ObservableObject {
     func selectProfile(_ id: UUID) {
         guard library.profiles.contains(where: { $0.id == id }) else { return }
         library.activeID = id
-        ProfileStore.save(library)
+        persist()
     }
 
     func addProfile(name: String, focalLengthMM: Int?) {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         library.add(name: trimmed.isEmpty ? "Setup \(library.profiles.count + 1)" : trimmed,
                     focalLengthMM: focalLengthMM)
-        ProfileStore.save(library)
+        persist()
     }
 
     /// Ready-made setups for the Panasonic Lumix G Vario 7-14mm f/4 (focal lengths 7, 10 and 14 mm).
@@ -391,12 +393,33 @@ final class FocusController: ObservableObject {
         for mm in [7, 10, 14] where !library.profiles.contains(where: { $0.name == "7-14mm @ \(mm)" }) {
             library.add(name: "7-14mm @ \(mm)", focalLengthMM: mm)
         }
-        ProfileStore.save(library)
+        persist()
     }
 
     func deleteActiveProfile() {
         library.removeActive()
+        persist()
+    }
+
+    func renameActiveProfile(_ name: String) {
+        library.renameActive(name)
+        persist()
+    }
+
+    func setActiveFocalLength(_ mm: Int?) {
+        library.setActiveFocalLength(mm)
+        persist()
+    }
+
+    func duplicateActiveProfile() {
+        library.duplicateActive()
+        persist()
+    }
+
+    /// Every change to presets and marks goes through here, so nothing waits for a "Save" button.
+    private func persist() {
         ProfileStore.save(library)
+        lastSaved = Date()
     }
 }
 

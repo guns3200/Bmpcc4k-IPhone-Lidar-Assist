@@ -81,6 +81,47 @@ enum BMDProtocol {
         return nil
     }
 
+    // Metadata the camera may broadcast about the lens (group 12, UTF-8 strings). Whether the BMPCC 4K
+    // sends these over Bluetooth, and for which lenses, is NOT confirmed yet: this is read for display
+    // and diagnosis only and never drives focus.
+    static let metadataCategory: UInt8 = 12
+    static let stringType: UInt8 = 5
+    static let lensTypeParameter: UInt8 = 9
+    static let lensDistanceParameter: UInt8 = 12
+
+    /// A metadata text value (for example the lens name) if the notification contains one.
+    static func metadataString(in data: Data, parameter: UInt8) -> String? {
+        for u in parse(data)
+        where u.category == metadataCategory && u.parameter == parameter && u.dataType == stringType {
+            let text = String(decoding: u.payload.prefix { $0 != 0 }, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : text
+        }
+        return nil
+    }
+
+    static func lensType(in data: Data) -> String? { metadataString(in: data, parameter: lensTypeParameter) }
+    static func lensDistance(in data: Data) -> String? { metadataString(in: data, parameter: lensDistanceParameter) }
+
+    /// Reads a lens distance text such as "1.2m", "1200mm", "120 cm", "4ft" or "Inf" as metres.
+    /// The exact format the camera uses is not documented, so this is deliberately forgiving and
+    /// returns nil for anything it does not understand. Infinity is returned as `.infinity`.
+    static func metres(fromLensDistance text: String) -> Double? {
+        let t = text.lowercased().replacingOccurrences(of: " ", with: "")
+        if t.hasPrefix("inf") || t.contains("∞") { return .infinity }
+        let number = t.prefix { $0.isNumber || $0 == "." || $0 == "," }.replacingOccurrences(of: ",", with: ".")
+        guard let value = Double(number), value >= 0 else { return nil }
+        let unit = t.dropFirst(number.count)
+        switch unit {
+        case "mm": return value / 1000
+        case "cm": return value / 100
+        case "m", "": return value
+        case "ft", "'": return value * 0.3048
+        case "in", "\"": return value * 0.0254
+        default: return nil
+        }
+    }
+
     /// The lens focal length in mm if the notification contains one (Lens / zoom, int16).
     static func zoomMM(in data: Data) -> Int? {
         for u in parse(data)
