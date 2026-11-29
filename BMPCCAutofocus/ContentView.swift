@@ -203,7 +203,7 @@ struct BodyLearningPanel: View {
             }
             ProgressView(value: Double(state.learned.count), total: Double(FocusController.BodyLearning.target))
             Text(state.message).font(.callout)
-            Text("Focus comes from your Face calibration, so this only works where your face can be seen (about up to 2-3 m). Marks save automatically.")
+            Text("Marks 1-3 take focus from your Face calibration. Mark 4 is further back and extends it, so check that one with focus peaking. Marks save automatically; Stop keeps what is saved.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .padding(12)

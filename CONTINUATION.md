@@ -86,6 +86,12 @@ replaced. The 20 cm offset is applied exactly as before.
   walk, untested on a real rig.**
 - **Cross-signal fusion** is limited to: size distance (confidence-weighted) + face->body ratio
   bridge + optional ARKit ego-motion. There is no second independent depth signal on an iPhone 14.
+- **Second paired test**: close-up sideways (1.4 m) now SHARP in the camera footage (fix confirmed). Inside the Body
+  marks everything was sharp; at 0.95 m (closer than the nearest Body mark, extrapolated) the camera image was soft.
+  Calibration coverage, not tracking. Solo calibration now has a **4th point** at 1.5x the furthest Face mark (at
+  most 6 m): its distance is the 3rd mark's face distance scaled by the body's size change, and its focus comes from
+  the Face curve extended past its far end (`FocusMap.focusExtendingFar`, up to 2x, far side only). Saved with
+  quality 0.5; the user is told to check it with peaking. The near side is NOT extended (focus changes fast up close).
 - **First paired test, camera + phone (Body mode, adult)**: sideways at 2 m now HOLDS (2.0-2.1 m, focus 0.80-0.81;
   before the fix it read 3.5 m). Approach to 1.1 m tracked (focus 0.80 -> 0.51); the camera footage confirms focus
   followed (background sharpness fell as focus pulled in). Failure: sideways at about 1.1 m with the hips out of

@@ -99,6 +99,20 @@ struct FocusMap: Codable, Equatable {
         return (w1 + w2) / (w1 / d0 + w2 / d1)
     }
 
+    /// Like `focus(forInverseDistance:)`, but beyond the FAR end it keeps extending the far segment in a
+    /// straight line (in 1/distance) out to `maxFactor` times the far mark's distance, instead of holding
+    /// after 25 %. Used only by solo Body calibration's 4th point. Far away, focus changes slowly with
+    /// distance, so this is a reasonable estimate there; it is never used for the near side.
+    func focusExtendingFar(forInverseDistance x: Double, maxFactor: Double = 2.0) -> Double? {
+        guard points.count > 1, let first = points.first, x.isFinite, x > 0, x < first.inverse else {
+            return focus(forInverseDistance: x)
+        }
+        let a = points[0], b = points[1]
+        let slope = (b.focus - a.focus) / (b.inverse - a.inverse)
+        let xx = max(x, first.inverse / maxFactor)
+        return min(max(a.focus + slope * (xx - a.inverse), 0), 1)
+    }
+
     /// Local steepness of focus per diopter around `x` (used by the engine to judge how much a
     /// distance change matters). Cheap: two map lookups.
     func slope(atInverse x: Double) -> Double {

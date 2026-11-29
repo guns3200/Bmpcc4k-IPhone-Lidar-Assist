@@ -660,10 +660,22 @@ final class SoloBodyCalibrationTests: XCTestCase {
         var face = FocusMap()
         face.add(distance: 0.8, focus: 0.2); face.add(distance: 1.8, focus: 0.5); face.add(distance: 3.5, focus: 0.7)
         let t = FocusController.learningTargets(for: face)
-        XCTAssertEqual(t.count, 3)
-        XCTAssertGreaterThan(t[0], 0.8); XCTAssertLessThan(t[2], 3.5)          // inside both ends
+        XCTAssertEqual(t.count, 4)
+        XCTAssertGreaterThan(t[0], 0.8); XCTAssertLessThan(t[2], 3.5)          // first three inside both ends
         XCTAssertLessThan(t[0], t[1]); XCTAssertLessThan(t[1], t[2])          // near to far
-        XCTAssertEqual(FocusController.learningTargets(for: FocusMap()), [1.5, 2.2, 3.0])   // fallback
+        XCTAssertEqual(t[3], 5.25, accuracy: 1e-9)                            // 4th: 1.5x the far Face mark
+        XCTAssertEqual(FocusController.learningTargets(for: FocusMap()), [1.5, 2.2, 3.0, 4.5])   // fallback
+    }
+
+    func testFarExtensionKeepsGoingPastTheFaceCurve() {
+        var face = FocusMap()
+        face.add(distance: 1.0, focus: 0.30); face.add(distance: 2.0, focus: 0.60)
+        let held = face.focus(forDistance: 4.0)!                       // normal curve: held after 25 %
+        let extended = face.focusExtendingFar(forInverseDistance: 1 / 4.0)!
+        XCTAssertGreaterThan(extended, held)                          // keeps extending towards far
+        XCTAssertLessThanOrEqual(extended, 1)
+        XCTAssertEqual(face.focusExtendingFar(forInverseDistance: 1 / 1.5)!, face.focus(forDistance: 1.5)!, accuracy: 1e-12)
+        XCTAssertEqual(face.focusExtendingFar(forInverseDistance: 1 / 50)!, face.focusExtendingFar(forInverseDistance: 1 / 4.0)!, accuracy: 1e-12)   // capped at 2x
     }
 
     func testSpokenDistances() {
