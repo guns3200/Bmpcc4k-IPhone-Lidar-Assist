@@ -86,6 +86,12 @@ replaced. The 20 cm offset is applied exactly as before.
   walk, untested on a real rig.**
 - **Cross-signal fusion** is limited to: size distance (confidence-weighted) + face->body ratio
   bridge + optional ARKit ego-motion. There is no second independent depth signal on an iPhone 14.
+- **Field clip 1 (face to body hand-off)**: face tracking steady (1.5-2.2 m, focus 0.74-0.80), the status line
+  was truthful, the landscape strip no longer wrapped. But the body fallback NEVER engaged ("Face turned:
+  holding focus" with the back of the head showing). Root cause: `nearestBody` required the body to be
+  "below" the face in camera-sensor coordinates, which depends on which way the phone is held. Fixed
+  (untested): orientation-free matching (head inside or near the body box, grown 35 %), and a turned head
+  now serves as the anchor. Also: the motion word (approaching/still/...) now needs 0.4 s before changing.
 - **Second video (landscape build, child on a sofa)**: the build ran. Face tracking, truthful status text,
   the body hand-off and the landscape layout all worked. But the body read 2.5-4.5 m while the face read
   1.1-1.5 m (lying or curled up, the shoulders overlap and look narrow), so focus swung far (0.71 -> 0.84).

@@ -443,7 +443,10 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         // Keep following the subject, but do not trust a misleading size (a head turned away looks
         // narrower). That is exactly where the body takes over.
         guard best.usable else {
-            if subjectQ == .face, let carried = bodyCarry(frame, anchor: anchor, reticle: reticle) {
+            // A turned head is still the person's head: it is the best guide to which body is theirs.
+            let head = CGPoint(x: best.rawBox.midX, y: best.rawBox.midY)
+            if subjectQ == .face { lastFaceCenter = head }
+            if subjectQ == .face, let carried = bodyCarry(frame, anchor: head, reticle: reticle) {
                 lastSeen = frame.timestamp
                 return carried
             }
@@ -520,12 +523,21 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
                        state: approximate ? "Face lost: following body (approximate)" : "Face lost: following body")
     }
 
+    /// The body that belongs to the face (or head) at `anchor`.
+    ///
+    /// Bug fixed after field clip 1: this used to require the body to be BELOW the face. But these boxes
+    /// are in the camera sensor's own orientation, not the screen's, so "below" depended on which way
+    /// the phone was turned, and held one way round every body was rejected and the fallback never
+    /// started. Now it is orientation-free: the head position must lie inside the body's box, or close to
+    /// it (the box is grown by 35 % each side, because with the back turned the head points are often
+    /// missing and the box stops at the shoulders). With several people, the closest one wins.
     private func nearestBody(_ frame: ARFrame, anchor: CGPoint) -> Candidate? {
         let bodies = detect(.body, frame: frame)
-        // The body belongs to the face if it is roughly below it, not just anywhere in the picture.
-        func score(_ r: CGRect) -> CGFloat { hypot((r.midX - anchor.x) * 1.5, max(0, anchor.y - r.midY) * 2 + abs(r.minY - anchor.y) * 0.3) }
-        guard let best = bodies.min(by: { score($0.rawBox) < score($1.rawBox) }), score(best.rawBox) < 0.35 else { return nil }
-        return best
+        func touches(_ r: CGRect) -> Bool {
+            r.insetBy(dx: -0.35 * r.width, dy: -0.35 * r.height).contains(anchor)
+        }
+        func centreGap(_ r: CGRect) -> CGFloat { hypot(r.midX - anchor.x, r.midY - anchor.y) }
+        return bodies.filter { touches($0.rawBox) }.min { centreGap($0.rawBox) < centreGap($1.rawBox) }
     }
 
     private func bodyDistance(_ body: Candidate, frame: ARFrame) -> Float? {

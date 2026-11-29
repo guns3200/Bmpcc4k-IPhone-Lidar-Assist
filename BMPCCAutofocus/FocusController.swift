@@ -86,6 +86,8 @@ final class FocusController: ObservableObject {
     private var driver = FocusDriver(start: 0.5)
     private var stability = StabilityMonitor()
     private var lastShownConfidence = 0.0
+    private var pendingTrend: MotionTrend = .unknown
+    private var pendingTrendSince: TimeInterval = 0
 
     /// Heat or battery problems worth telling the user about.
     @Published private(set) var warning: String?
@@ -215,7 +217,9 @@ final class FocusController: ObservableObject {
         let penalty = min(outside * 1.5, 0.6)
         let c = (out.state == .tracking ? out.confidence : out.confidence * 0.5) * (1 - penalty) * (body ? 0.8 : 1)
         if abs(c - lastShownConfidence) >= 0.05 { lastShownConfidence = c; confidence = c }
-        if engine.trend != trend { trend = engine.trend }
+        // The motion word only changes once the new state has held for 0.4 s (it flickered in clip 1).
+        if engine.trend != pendingTrend { pendingTrend = engine.trend; pendingTrendSince = lastTimestamp ?? 0 }
+        if pendingTrend != trend, let now = lastTimestamp, now - pendingTrendSince >= 0.4 { trend = pendingTrend }
         if body != viaBody { viaBody = body }
 
         var note: String?
