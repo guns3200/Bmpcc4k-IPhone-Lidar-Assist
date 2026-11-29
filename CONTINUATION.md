@@ -86,6 +86,14 @@ replaced. The 20 cm offset is applied exactly as before.
   walk, untested on a real rig.**
 - **Cross-signal fusion** is limited to: size distance (confidence-weighted) + face->body ratio
   bridge + optional ARKit ego-motion. There is no second independent depth signal on an iPhone 14.
+- **First paired test, camera + phone (Body mode, adult)**: sideways at 2 m now HOLDS (2.0-2.1 m, focus 0.80-0.81;
+  before the fix it read 3.5 m). Approach to 1.1 m tracked (focus 0.80 -> 0.51); the camera footage confirms focus
+  followed (background sharpness fell as focus pulled in). Failure: sideways at about 1.1 m with the hips out of
+  frame read 6-10.5 m and the lens went to the far end (0.897); confirmed in the camera footage at 41-43 s (door
+  sharp). Fixed (untested): a neck-to-head cue (rotation-proof, visible close up, only used when it clearly
+  disagrees, 20 %) and a "people don't teleport" check in Body mode (more than 2.5 m/s plus 15 % from the last
+  accepted reading holds focus; believed after 4 s). Note: at 42 s he was outside the BMPCC frame but inside the
+  phone's wider view, so the framing differs.
 - **Turn-proof body size**: body distance now uses max(shoulder width, torso length / learned torso-per-shoulder).
   Turning sideways shrinks only the shoulders, so the distance holds; stepping back shrinks both. The proportion is
   learned from square-on frames (starts 1.25, limited to 0.9-1.8). Facing the camera the value equals shoulder

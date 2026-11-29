@@ -170,6 +170,10 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
     private var learnFromFaceQ = false                // solo Body calibration: also measure the face
     /// This person's torso length divided by shoulder width when facing the camera (learned; adults ~1.25).
     private var torsoPerShoulder = 1.25
+    /// Neck-to-head distance divided by shoulder width when facing the camera (learned; ~0.5).
+    private var headPerShoulder = 0.5
+    /// Body mode: the last distance accepted, for the "people don't teleport" check.
+    private var lastBodyAccepted: (d: Double, t: TimeInterval)?
     private static let lostAfter: TimeInterval = 4.0
 
     // Object box drift guard.
@@ -249,6 +253,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         streak = 0
         lastSeen = nil
         carryRef = nil
+        lastBodyAccepted = nil
         if !keepBridge {
             bridgeRatio = nil
             lastFaceCenter = nil
@@ -480,6 +485,9 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         if subjectQ == .face, let d = distance { lastFaceDistance = Double(d) }
 
         if subjectQ == .face, let d = distance { learnBridge(faceDistance: Double(d), frame: frame, anchor: anchor) }
+        if subjectQ == .body, !lidar, let d = distance, !plausibleBody(Double(d), at: frame.timestamp) {
+            return Outcome(distance: nil, box: best.rawBox, state: "Body turned: holding focus")
+        }
         var out = Outcome(distance: distance, box: best.rawBox, confidence: best.confidence * rampUp(),
                           state: "Following \(title)")
         if subjectQ == .body, learnFromFaceQ { out.pairedFace = pairedFace(frame, body: best.rawBox) }
@@ -595,18 +603,47 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
     }
 
     /// Turning only ever makes a body part look SMALLER, never bigger. So when shoulder width shrinks
-    /// but torso length does not, the person turned rather than moved away. The size used is whichever of
-    /// the two looks bigger (torso converted to "shoulder units" with this person's own proportion), so a
-    /// sideways turn holds the distance while stepping back (both shrink) still moves it. Facing the
-    /// camera the result equals plain shoulder width, so existing Body marks stay valid.
-    private func turnProofSize(shoulder: CGFloat, torso: CGFloat) -> CGFloat {
-        let ratio = Double(torso / max(shoulder, 1))
-        // Learn the proportion only from frames that look square-on (ratio near or below the current
-        // value); a sideways frame has a much larger ratio and is ignored. Slow, and kept to sane limits.
-        if ratio < torsoPerShoulder * 1.1 {
-            torsoPerShoulder = min(max(torsoPerShoulder + 0.03 * (ratio - torsoPerShoulder), 0.9), 1.8)
+    /// but torso length or head height does not, the person turned rather than moved away. The size used
+    /// is the biggest of the three (each converted to "shoulder units" with this person's own proportion),
+    /// so a sideways turn holds the distance while stepping back (everything shrinks) still moves it.
+    /// The head cue is noisier, so it only takes over when it clearly says "turned" (20 % more). Facing
+    /// the camera the result equals plain shoulder width, so existing Body marks stay valid.
+    private func turnProofSize(shoulder: CGFloat, torso: CGFloat?, head: CGFloat?) -> CGFloat {
+        var size = shoulder
+        if let torso {
+            let ratio = Double(torso / max(shoulder, 1))
+            // Learn only from frames that look square-on; a sideways frame has a much larger ratio.
+            if ratio < torsoPerShoulder * 1.1 {
+                torsoPerShoulder = min(max(torsoPerShoulder + 0.03 * (ratio - torsoPerShoulder), 0.9), 1.8)
+            }
+            size = max(size, torso / CGFloat(torsoPerShoulder))
         }
-        return max(shoulder, torso / CGFloat(torsoPerShoulder))
+        if let head {
+            let ratio = Double(head / max(shoulder, 1))
+            if ratio < headPerShoulder * 1.1 {
+                headPerShoulder = min(max(headPerShoulder + 0.03 * (ratio - headPerShoulder), 0.25), 0.9)
+            }
+            let fromHead = head / CGFloat(headPerShoulder)
+            if fromHead > shoulder * 1.2 { size = max(size, fromHead) }
+        }
+        return size
+    }
+
+    /// People don't teleport. In Body mode a reading that implies moving faster than about 2.5 m/s (plus a
+    /// 15 % allowance for noise) from the last accepted distance is treated as a misleading pose (turned,
+    /// half out of frame) and focus holds instead. After 4 s of disagreement the new value is believed,
+    /// in case the person really did move while the pose looked odd.
+    private func plausibleBody(_ d: Double, at t: TimeInterval) -> Bool {
+        guard let last = lastBodyAccepted, t - last.t < 4.0 else {
+            lastBodyAccepted = (d, t)
+            return true
+        }
+        let allowed = 0.15 * last.d + 2.5 * min(t - last.t, 1.0)
+        if abs(d - last.d) <= allowed {
+            lastBodyAccepted = (d, t)
+            return true
+        }
+        return false
     }
 
     private func detect(_ kind: Subject, frame: ARFrame) -> [Candidate] {
@@ -677,11 +714,17 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
                     let sx = (left.location.x + right.location.x) / 2, sy = (left.location.y + right.location.y) / 2
                     let hx = (lh.location.x + rh.location.x) / 2, hy = (lh.location.y + rh.location.y) / 2
                     let torso = hypot((sx - hx) * upright.width, (sy - hy) * upright.height)
-                    if torso > 8 {
-                        c.torsoPx = torso
-                        c.sizePx = turnProofSize(shoulder: shoulderPx, torso: torso)
-                    }
+                    if torso > 8 { c.torsoPx = torso }
                 }
+                // Neck to the highest visible head point (nose, eyes or ears). Like torso length, this does
+                // not shrink when the person turns sideways, and unlike the hips it is still in the picture
+                // close up (field test: sideways at 1.1 m with the hips out of frame read 6-10 m).
+                let neck = CGPoint(x: (left.location.x + right.location.x) / 2, y: (left.location.y + right.location.y) / 2)
+                let headPoints: [VNHumanBodyPoseObservation.JointName] = [.nose, .leftEye, .rightEye, .leftEar, .rightEar]
+                let headPx = headPoints.compactMap { points[$0] }.filter { $0.confidence > 0.3 }
+                    .map { hypot(($0.location.x - neck.x) * upright.width, ($0.location.y - neck.y) * upright.height) }
+                    .max()
+                c.sizePx = turnProofSize(shoulder: shoulderPx, torso: c.torsoPx, head: headPx.flatMap { $0 > 6 ? $0 : nil })
                 out.append(c)
             }
             return out
