@@ -858,6 +858,13 @@ struct CalibrationSheet: View {
                 ResyncSection(controller: controller, focus: focus)
 
                 Section("Calibration points: \(tracker.subject.title)") {
+                    if !controller.missingRecommendedMarks.isEmpty {
+                        Label("Recommended for this lens, not marked yet: "
+                              + controller.missingRecommendedMarks.map { String(format: "%.2f m", $0) }.joined(separator: ", ")
+                              + ". Add them from the last screen of the guided calibration.",
+                              systemImage: "plus.circle")
+                            .font(.footnote).foregroundStyle(.orange)
+                    }
                     ForEach(controller.focusMap.points) { p in
                         HStack {
                             Text(String(format: "%.2f m", p.distance))

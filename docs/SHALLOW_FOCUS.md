@@ -205,3 +205,17 @@ carried over). Manual Re-sync is the supported method.
 - **Already in place (checked, not changed):** one write in flight with a 0.5 s timeout, newer values replace
   waiting ones, the queue is cleared on disconnect (4.1); any manual slider move switches AF off (4.3).
   Not yet: detecting a hand turn of the focus ring.
+
+## 12. Lens-specific calibration distances (30 Nov 2026)
+
+`LensRecommendations` holds, per known lens and mode, WHERE to calibrate (distances only, never focus values,
+never changing marks). The lens is identified from the name the camera reported the first time a preset was
+used with it (`FocusProfile.lensType`, optional, recorded once) or from the preset name.
+
+- Sigma 18-35 on the 0.71x booster: Face 0.9 / 1.5 / 2.5 m plus 0.7 and 1.2 m (field: soft at 0.8-1.1 m at the
+  edge of the marks); Body 1.5 / 2.5 / 4.0 plus 3.2 m; Object 0.30 / 0.38 / 0.48 m.
+- Panasonic 7-14 and unknown lenses: the existing field-tested defaults, unchanged.
+
+The guided calibration starts from the lens's distances (unless that preset's plan was edited; edits are now
+kept per preset). Recommended distances with no mark are listed in Calibrate and on the wizard's last screen,
+each with an "Add a mark at" button, so a new recommendation costs one mark, not a recalibration.

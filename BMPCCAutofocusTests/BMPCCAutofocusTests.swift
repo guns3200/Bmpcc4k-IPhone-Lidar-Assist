@@ -977,3 +977,61 @@ final class SafetyTests: XCTestCase {
         XCTAssertEqual(try! JSONDecoder().decode(ProfileLibrary.self, from: data).active.checkOnConnect, false)
     }
 }
+
+// MARK: - Lens-specific calibration distances (directive v2, item 1.9)
+
+final class LensRecommendationTests: XCTestCase {
+    func testIdentifyFromReportedNameOrPresetName() {
+        typealias L = LensRecommendations
+        XCTAssertEqual(L.identify(lensType: ".7x Sigma DC 18-35/1.7 HSM", presetName: "25 mm"), .sigma1835OnBooster)
+        XCTAssertEqual(L.identify(lensType: nil, presetName: "Sigma 25"), .sigma1835OnBooster)
+        XCTAssertEqual(L.identify(lensType: nil, presetName: "7-14mm @ 14"), .panasonic714)
+        XCTAssertEqual(L.identify(lensType: nil, presetName: "25 mm"), .unknown)
+    }
+
+    func testPanasonicAndUnknownKeepTheGeneralDefaults() {
+        XCTAssertNil(LensRecommendations.recommendation(for: .panasonic714, mode: "face"))
+        XCTAssertNil(LensRecommendations.recommendation(for: .unknown, mode: "body"))
+    }
+
+    func testSigmaFaceRecommendationIsValidAndListsExtras() {
+        let rec = LensRecommendations.recommendation(for: .sigma1835OnBooster, mode: "face")!
+        XCTAssertTrue(rec.main.isValid)
+        XCTAssertEqual(rec.all, [0.7, 0.9, 1.2, 1.5, 2.5])
+        for mode in ["body", "object"] {
+            XCTAssertTrue(LensRecommendations.recommendation(for: .sigma1835OnBooster, mode: mode)!.main.isValid, mode)
+        }
+    }
+
+    func testMissingUsesTapeDistanceAndFivePercent() {
+        let rec = LensRecommendations.recommendation(for: .sigma1835OnBooster, mode: "face")!
+        var m = FocusMap()
+        m.add(distance: 0.85, focus: 0.537, confirmed: 0.9)     // read 0.85, tape 0.9 -> covers 0.9
+        m.add(distance: 1.47, focus: 0.639, confirmed: 1.5)
+        m.add(distance: 2.50, focus: 0.682, confirmed: 2.5)
+        XCTAssertEqual(LensRecommendations.missing(rec, in: m), [0.7, 1.2])
+    }
+
+    func testPlanStorePrefersPresetEditsThenRecommendation() {
+        let d = UserDefaults(suiteName: "LensRecommendationTests")!
+        d.removePersistentDomain(forName: "LensRecommendationTests")
+        let sigma = UUID(), other = UUID()
+        let rec = CalibrationPlan(near: 0.9, middle: 1.5, far: 2.5)
+        XCTAssertEqual(CalibrationPlanStore.load(.face, preset: sigma, recommended: rec, defaults: d), rec)
+        var edited = rec; edited.set(2, to: 3.0)
+        CalibrationPlanStore.save(edited, for: .face, preset: sigma, defaults: d)
+        XCTAssertEqual(CalibrationPlanStore.load(.face, preset: sigma, recommended: rec, defaults: d), edited)
+        XCTAssertEqual(CalibrationPlanStore.load(.face, preset: other, defaults: d), .defaults(for: .face)) // not shared
+        CalibrationPlanStore.reset(.face, preset: sigma, defaults: d)
+        XCTAssertEqual(CalibrationPlanStore.load(.face, preset: sigma, recommended: rec, defaults: d), rec)
+    }
+
+    func testLensTypeIsRecordedOnceAndDecodesOptional() {
+        var lib = ProfileLibrary()
+        lib.recordActiveLensTypeIfUnset(".7x Sigma DC 18-35/1.7 HSM")
+        lib.recordActiveLensTypeIfUnset("Something else")
+        XCTAssertEqual(lib.active.lensType, ".7x Sigma DC 18-35/1.7 HSM")
+        let back = try! JSONDecoder().decode(ProfileLibrary.self, from: try! JSONEncoder().encode(lib))
+        XCTAssertEqual(back.active.lensType, lib.active.lensType)
+    }
+}

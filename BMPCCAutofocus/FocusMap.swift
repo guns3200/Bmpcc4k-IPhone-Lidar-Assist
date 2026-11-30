@@ -232,6 +232,9 @@ struct FocusProfile: Codable, Equatable, Identifiable {
     /// Ask for a quick focus check (Re-sync) when the camera connects or comes back after a restart.
     /// Optional, nil = yes. Set false with "Don't ask for this lens" (e.g. a native lens that never drifts).
     var checkOnConnect: Bool? = nil
+    /// The lens name the camera reported the first time this preset was used with it (metadata 12.9), for
+    /// lens-specific calibration advice. Optional; recorded once, never overwritten automatically.
+    var lensType: String? = nil
 
     /// Known closest focus: the saved value, or 25 cm for the Panasonic 7-14mm presets (its published
     /// minimum focus distance, the same at every focal length).
@@ -332,6 +335,13 @@ struct ProfileLibrary: Codable, Equatable {
     mutating func setActiveClosestFocus(_ metres: Double?) {
         guard let i = profiles.firstIndex(where: { $0.id == activeID }) else { return }
         profiles[i].closestFocusM = metres.flatMap { $0 > 0.05 ? $0 : nil }
+    }
+
+    /// Records the reported lens name on the active preset, only if it has none yet.
+    mutating func recordActiveLensTypeIfUnset(_ name: String) {
+        guard let i = profiles.firstIndex(where: { $0.id == activeID }), profiles[i].lensType == nil,
+              !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        profiles[i].lensType = name
     }
 
     mutating func setActiveCheckOnConnect(_ on: Bool) {

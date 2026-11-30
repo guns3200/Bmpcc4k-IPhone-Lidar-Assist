@@ -182,6 +182,15 @@ final class FocusController: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] state in self?.cameraStateChanged(state) }
             .store(in: &cancellables)
+        camera.$reportedLensType
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] name in
+                guard let self, let name, self.camera.state == .connected,
+                      self.library.active.lensType == nil else { return }
+                self.library.recordActiveLensTypeIfUnset(name)
+                self.persist()
+            }
+            .store(in: &cancellables)
         camera.$reportedLensDistance
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.sampleSync() }
@@ -567,6 +576,25 @@ final class FocusController: ObservableObject {
     /// nil when the camera or lens reports nothing; .infinity when it reports infinity.
     var lensReportedMetres: Double? {
         camera.reportedLensDistance.flatMap { BMDProtocol.metres(fromLensDistance: $0) }
+    }
+
+    // MARK: - Lens-specific calibration advice
+
+    /// The known lens behind the active preset (from the reported lens name or the preset name).
+    var activeLens: LensRecommendations.Lens {
+        LensRecommendations.identify(lensType: activeProfile.lensType ?? camera.reportedLensType,
+                                     presetName: activeProfile.name)
+    }
+
+    /// Recommended calibration distances for the active preset and a mode; nil = general defaults.
+    func recommendation(for subject: Subject) -> LensRecommendation? {
+        LensRecommendations.recommendation(for: activeLens, mode: subject.rawValue)
+    }
+
+    /// Recommended distances the current mode has no mark at yet.
+    var missingRecommendedMarks: [Double] {
+        guard let rec = recommendation(for: tracker.subject) else { return [] }
+        return LensRecommendations.missing(rec, in: focusMap)
     }
 
     // MARK: - End-stop guard and reconnect check

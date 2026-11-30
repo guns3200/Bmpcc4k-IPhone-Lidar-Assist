@@ -69,24 +69,34 @@ struct CalibrationPlan: Codable, Equatable {
 enum CalibrationPlanStore {
     static let key = "calibration.plans.v1"
 
-    static func load(_ subject: Subject, defaults: UserDefaults = .standard) -> CalibrationPlan {
+    /// The plan for one mode. Order: this preset's own edits, then the lens's recommended distances
+    /// (LensRecommendations), then the older shared edits (kept so nothing earlier is lost), then defaults.
+    static func load(_ subject: Subject, preset: UUID? = nil, recommended: CalibrationPlan? = nil,
+                     defaults: UserDefaults = .standard) -> CalibrationPlan {
         let all = loadAll(defaults)
+        if let preset, let plan = all[presetKey(preset, subject)], plan.isValid { return plan }
+        if let recommended, recommended.isValid { return recommended }
         if let plan = all[subject.rawValue], plan.isValid { return plan }
         return .defaults(for: subject)
     }
 
-    static func save(_ plan: CalibrationPlan, for subject: Subject, defaults: UserDefaults = .standard) {
+    /// Saves an edited plan: for this preset when given (each lens keeps its own), else shared.
+    static func save(_ plan: CalibrationPlan, for subject: Subject, preset: UUID? = nil,
+                     defaults: UserDefaults = .standard) {
         var all = loadAll(defaults)
-        all[subject.rawValue] = plan
+        all[preset.map { presetKey($0, subject) } ?? subject.rawValue] = plan
         if let data = try? JSONEncoder().encode(all) { defaults.set(data, forKey: key) }
     }
 
-    /// Forget this mode's edits so it follows the recommended defaults again.
-    static func reset(_ subject: Subject, defaults: UserDefaults = .standard) {
+    /// Forget this mode's edits (this preset's and the shared ones) so it follows the recommendation again.
+    static func reset(_ subject: Subject, preset: UUID? = nil, defaults: UserDefaults = .standard) {
         var all = loadAll(defaults)
         all[subject.rawValue] = nil
+        if let preset { all[presetKey(preset, subject)] = nil }
         if let data = try? JSONEncoder().encode(all) { defaults.set(data, forKey: key) }
     }
+
+    static func presetKey(_ preset: UUID, _ subject: Subject) -> String { preset.uuidString + "|" + subject.rawValue }
 
     private static func loadAll(_ defaults: UserDefaults) -> [String: CalibrationPlan] {
         guard let data = defaults.data(forKey: key),

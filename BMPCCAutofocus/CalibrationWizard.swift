@@ -54,17 +54,28 @@ struct CalibrationWizard: View {
         .onAppear {
             controller.autofocusOn = false
             focus = camera.reportedFocus ?? controller.commandedFocus
-            plan = CalibrationPlanStore.load(tracker.subject)
+            plan = loadPlan(tracker.subject)
         }
         .onChange(of: tracker.subject) { newSubject in
-            plan = CalibrationPlanStore.load(newSubject)    // each mode has its own distances
+            plan = loadPlan(newSubject)    // each mode has its own distances
             markMessage = nil
         }
     }
 
+    /// This lens's own edited plan, else its recommended distances, else the general defaults.
+    private func loadPlan(_ subject: Subject) -> CalibrationPlan {
+        CalibrationPlanStore.load(subject, preset: controller.activeProfile.id,
+                                  recommended: controller.recommendation(for: subject)?.main)
+    }
+
+    /// What "Use recommended" goes back to for this lens and mode.
+    private var recommendedPlan: CalibrationPlan {
+        controller.recommendation(for: tracker.subject)?.main ?? .defaults(for: tracker.subject)
+    }
+
     private func edit(_ index: Int, to value: Double) {
         plan.set(index, to: value)
-        CalibrationPlanStore.save(plan, for: tracker.subject)
+        CalibrationPlanStore.save(plan, for: tracker.subject, preset: controller.activeProfile.id)
     }
 
     private func distanceEditor(_ index: Int) -> some View {
@@ -167,10 +178,14 @@ struct CalibrationWizard: View {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")
                     .font(.footnote).foregroundStyle(.orange)
             }
-            if plan != CalibrationPlan.defaults(for: tracker.subject) {
+            if let rec = controller.recommendation(for: tracker.subject) {
+                Text("Recommended for this lens: " + rec.all.map(distanceText).joined(separator: ", ") + ". " + rec.note)
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if plan != recommendedPlan {
                 Button("Use the recommended distances") {
-                    CalibrationPlanStore.reset(tracker.subject)
-                    plan = .defaults(for: tracker.subject)
+                    CalibrationPlanStore.reset(tracker.subject, preset: controller.activeProfile.id)
+                    plan = recommendedPlan
                 }
                 .font(.footnote)
             }
@@ -357,6 +372,19 @@ struct CalibrationWizard: View {
             } else {
                 Text("Test it: turn on autofocus, then walk towards and away from the camera.")
                     .font(.footnote).foregroundStyle(.secondary)
+            }
+            // Lens-specific marks still to do (they change as field tests teach us more about each lens).
+            let missing = controller.missingRecommendedMarks
+            if !missing.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Recommended for this lens, not marked yet:").font(.footnote).bold()
+                    ForEach(missing, id: \.self) { d in
+                        Button("Add a mark at \(distanceText(d))") {
+                            extraDistance = d; markMessage = nil; go(.extra)
+                        }
+                        .buttonStyle(.bordered).font(.footnote)
+                    }
+                }
             }
             // More reference points: for example 2.3 and 2.6 m if you film further than the far mark.
             Stepper(value: $extraDistance, in: CalibrationPlan.limits, step: extraDistance < 1 ? 0.02 : 0.1) {
