@@ -8,6 +8,10 @@ struct FocusPoint: Codable, Equatable, Identifiable {
     /// Added in v2 (optional so older saved marks still decode unchanged).
     var confirmed: Double? = nil    // the distance the user said the subject was at (tape measure)
     var quality: Double? = nil      // tracking confidence 0...1 when the mark was taken
+    /// Added in v3: the focus distance the LENS itself reported (camera metadata 12.12) when the mark was
+    /// made, in metres (1000 = infinity). nil if the lens reported nothing. Recorded for diagnosing and,
+    /// later, automatically re-syncing lenses whose adapter loses its place. Never used for focusing yet.
+    var lensReported: Double? = nil
     var inverse: Double { 1.0 / distance }
 }
 
@@ -25,11 +29,13 @@ struct FocusMap: Codable, Equatable {
 
     /// Adds a mark. A mark within 3 % of an existing distance REPLACES that one (this is how a point
     /// is retried); every other mark is left alone.
-    mutating func add(distance: Double, focus: Double, confirmed: Double? = nil, quality: Double? = nil) {
+    mutating func add(distance: Double, focus: Double, confirmed: Double? = nil, quality: Double? = nil,
+                      lensReported: Double? = nil) {
         guard distance > 0.05, distance.isFinite, focus.isFinite else { return }
         points.removeAll { abs($0.distance - distance) / distance < 0.03 }
+        let lens = lensReported.flatMap { $0 > 0 ? min($0, 1000) : nil }
         points.append(FocusPoint(distance: distance, focus: min(max(focus, 0), 1),
-                                 confirmed: confirmed, quality: quality))
+                                 confirmed: confirmed, quality: quality, lensReported: lens))
         points.sort { $0.inverse < $1.inverse }
     }
 

@@ -226,6 +226,25 @@ struct BodyLearningPanel: View {
 /// One-tap Re-sync: when the lens or adapter has lost its place between sessions, the user makes the
 /// subject sharp at one distance with the Lens focus slider, and every mark of this preset slides by the
 /// same amount. Shows the change before applying it, and offers Undo.
+/// Live "what the lens says its focus distance is", from the camera's lens metadata. Shown next to the
+/// focus controls so the user (and later the app) can see whether the lens is where the marks expect.
+struct LensReportView: View {
+    @ObservedObject var camera: BMDCamera
+
+    static func text(metres m: Double) -> String {
+        if m.isInfinite || m >= 1000 { return "infinity" }
+        return m < 1 ? String(format: "%.0f cm", m * 100) : String(format: "%.2f m", m)
+    }
+
+    var body: some View {
+        if let raw = camera.reportedLensDistance {
+            let m = BMDProtocol.metres(fromLensDistance: raw)
+            Label("Lens reports: " + (m.map { Self.text(metres: $0) } ?? raw), systemImage: "scope")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+}
+
 struct ResyncSection: View {
     @ObservedObject var controller: FocusController
     let focus: Double
@@ -756,6 +775,7 @@ struct CalibrationSheet: View {
                                 .font(.footnote)
                         }
                     }
+                    LensReportView(camera: camera)
                     Button {
                         controller.markSharp(focus: focus)
                     } label: {
@@ -776,7 +796,12 @@ struct CalibrationSheet: View {
                             Text(String(format: "%.2f m", p.distance))
                             if let c = p.confirmed { Text(String(format: "(tape %g m)", c)).font(.footnote).foregroundStyle(.secondary) }
                             Spacer()
-                            Text(String(format: "focus %.3f", p.focus)).foregroundStyle(.secondary)
+                            VStack(alignment: .trailing, spacing: 0) {
+                                Text(String(format: "focus %.3f", p.focus)).foregroundStyle(.secondary)
+                                if let l = p.lensReported {
+                                    Text("lens said " + LensReportView.text(metres: l)).font(.caption2).foregroundStyle(.secondary)
+                                }
+                            }
                         }
                         .swipeActions { Button("Delete", role: .destructive) { controller.removePoint(p.id) } }
                     }

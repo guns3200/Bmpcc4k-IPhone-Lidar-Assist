@@ -215,7 +215,7 @@ struct CalibrationWizard: View {
         let target = targets[i]
         let existing = existingMark(for: i)
         return VStack(alignment: .leading, spacing: 10) {
-            Text("Put \(noun) \(distanceText(target)) from the front of the lens. Use a tape measure.")
+            Text("Put \(noun) \(distanceText(target)) from the camera's sensor mark (the ⦶ symbol on top of the body). Use a tape measure.")
                 .font(.subheadline)
             distanceEditor(i)
             if !plan.isValid {
@@ -397,6 +397,7 @@ struct CalibrationWizard: View {
                 Button("++") { setFocus(focus + 0.02) }
             }
             .buttonStyle(.bordered)
+            LensReportView(camera: controller.camera)
         }
     }
 

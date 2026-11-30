@@ -508,8 +508,9 @@ final class FocusController: ObservableObject {
         } else {
             return .rejected("No subject found")
         }
+        let lens = lensReportedMetres
         library.updateActive(subject: tracker.subject.rawValue) {
-            $0.add(distance: d, focus: focus, confirmed: confirmed, quality: quality)
+            $0.add(distance: d, focus: focus, confirmed: confirmed, quality: quality, lensReported: lens)
         }
         persist()
         return .recorded(distance: d)
@@ -524,6 +525,12 @@ final class FocusController: ObservableObject {
         library.updateActive(subject: tracker.subject.rawValue) { $0.removeAll() }
         persist()
         autofocusOn = false
+    }
+
+    /// The focus distance the lens itself reports through the camera (metadata 12.12), in metres.
+    /// nil when the camera or lens reports nothing; .infinity when it reports infinity.
+    var lensReportedMetres: Double? {
+        camera.reportedLensDistance.flatMap { BMDProtocol.metres(fromLensDistance: $0) }
     }
 
     // MARK: - Re-sync (lens or adapter lost its place)

@@ -157,3 +157,16 @@ the app was working from different marks than the earlier session. This is a cal
   yourself sharp with the Lens focus slider, hold still, tap Re-sync. The app shows the change, then slides
   every mark of that preset (all modes) by the same amount. Distances are unchanged, other presets are not
   touched, changes over 0.25 are refused, and Undo puts the marks back.
+
+## 9. The Sigma reports its own focus distance (30 Nov 2026)
+
+Camera screen with the Sigma 18-35 on the Metabones 0.71x: Lens ".7x Sigma DC 18-35/1.7 HSM", 25 mm,
+Focus distance 10.39 m, then "Inf" at infinity, then "56mm" at the closest end. After a power cycle it came
+back with the last value, so it reads the lens's own position, not a counter that resets.
+The closest-end value (56 mm) is not the real closest focus (about 28 cm), so the numbers are a position
+reading, not trustworthy as absolute distances.
+
+This build records what the lens reported with every new mark (`FocusPoint.lensReported`, optional, older
+marks decode unchanged) and shows "Lens reports" live next to the focus controls. Nothing uses it for
+focusing yet. Next: check that it changes when the app moves focus, and how finely; if it does, Re-sync can
+become automatic (drive to a mark, compare the lens's report with the one saved at that mark, correct).

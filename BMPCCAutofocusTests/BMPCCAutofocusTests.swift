@@ -859,3 +859,24 @@ final class ResyncTests: XCTestCase {
         XCTAssertEqual(lib.nearest(toMM: 35, preferring: copy)?.name, "35 mm")  // a better match still wins
     }
 }
+
+final class LensReportedTests: XCTestCase {
+    func testMarkStoresLensReportedAndInfinityIsCapped() {
+        var m = FocusMap()
+        m.add(distance: 1.5, focus: 0.8, lensReported: 1.42)
+        m.add(distance: 3.0, focus: 0.9, lensReported: .infinity)
+        m.add(distance: 0.9, focus: 0.7)
+        XCTAssertEqual(m.points.first { $0.distance == 1.5 }?.lensReported, 1.42)
+        XCTAssertEqual(m.points.first { $0.distance == 3.0 }?.lensReported, 1000)
+        XCTAssertNil(m.points.first { $0.distance == 0.9 }?.lensReported)
+        let data = try! JSONEncoder().encode(m)                       // infinity never reaches JSON
+        XCTAssertEqual(try! JSONDecoder().decode(FocusMap.self, from: data), m)
+    }
+
+    func testOldMarksWithoutLensReportedStillDecode() {
+        let json = #"{"points":[{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","distance":1.5,"focus":0.8}]}"#
+        let m = try! JSONDecoder().decode(FocusMap.self, from: Data(json.utf8))
+        XCTAssertEqual(m.points.count, 1)
+        XCTAssertNil(m.points[0].lensReported)
+    }
+}
