@@ -73,6 +73,18 @@ final class FocusController: ObservableObject {
     @Published var useNewEngine: Bool = UserDefaults.standard.object(forKey: "settings.useNewEngine") as? Bool ?? true {
         didSet { UserDefaults.standard.set(useNewEngine, forKey: "settings.useNewEngine"); engine.reset(); filteredInverse = nil }
     }
+    /// Auto-sync: correct the focus scale from what the lens itself reports (only for marks saved with a
+    /// lens report). On by default; it does nothing for lenses that report nothing.
+    @Published var autoSync: Bool = UserDefaults.standard.object(forKey: "settings.autoSyncLens") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(autoSync, forKey: "settings.autoSyncLens"); clearSync() }
+    }
+    /// The slide currently being corrected (added to every focus command). 0 when not in use.
+    @Published private(set) var syncOffset: Double = 0
+    @Published private(set) var syncEstimates: Int = 0
+    private var syncSamples: [Double] = []
+    private var lastSyncSampleAt: TimeInterval = 0
+    private var lastSendChangeAt: TimeInterval = 0
+
     /// EXPERIMENTAL and off by default: feed the phone's own forward motion (ARKit) into the prediction.
     @Published var useCameraMotion: Bool = UserDefaults.standard.object(forKey: "settings.useCameraMotion") as? Bool ?? false {
         didSet { UserDefaults.standard.set(useCameraMotion, forKey: "settings.useCameraMotion") }
@@ -157,6 +169,10 @@ final class FocusController: ObservableObject {
         camera.$reportedZoomMM
             .receive(on: DispatchQueue.main)
             .sink { [weak self] mm in self?.zoomChanged(mm) }
+            .store(in: &cancellables)
+        camera.$reportedLensDistance
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.sampleSync() }
             .store(in: &cancellables)
         tracker.$subject
             .dropFirst()
@@ -250,7 +266,9 @@ final class FocusController: ObservableObject {
         engine.predictionEnabled = outside == 0
         publish(out, outside: outside, map: map, viaBody: m.viaBody)
 
-        guard autofocusOn, let target = map.focus(forInverseDistance: out.target) else { return }
+        sampleSync()
+        guard autofocusOn, let mapTarget = map.focus(forInverseDistance: out.target) else { return }
+        let target = min(max(mapTarget + (autoSync ? syncOffset : 0), 0), 1)
         if snapOnNextUpdate {
             snapOnNextUpdate = false
             // Start from where the lens really is if the camera tells us, else from the target.
@@ -264,6 +282,7 @@ final class FocusController: ObservableObject {
         if abs(commandedFocus - lastSent) >= 0.0015 {
             camera.sendFocus(commandedFocus)
             lastSent = commandedFocus
+            lastSendChangeAt = ProcessInfo.processInfo.systemUptime
             sent = true
         }
         record(m, ingestedAt: ingestedAt, out: out, sent: sent)
@@ -476,6 +495,7 @@ final class FocusController: ObservableObject {
         let safe = min(max(value.isFinite ? value : 0.5, 0), 1)
         commandedFocus = safe
         lastSent = safe
+        lastSendChangeAt = ProcessInfo.processInfo.systemUptime
         driver.jump(to: safe)
         camera.sendFocus(safe)
     }
@@ -512,17 +532,20 @@ final class FocusController: ObservableObject {
         library.updateActive(subject: tracker.subject.rawValue) {
             $0.add(distance: d, focus: focus, confirmed: confirmed, quality: quality, lensReported: lens)
         }
+        clearSync()      // the marks changed: estimate the slide again from scratch
         persist()
         return .recorded(distance: d)
     }
 
     func removePoint(_ id: UUID) {
         library.updateActive(subject: tracker.subject.rawValue) { $0.remove(id: id) }
+        clearSync()
         persist()
     }
 
     func resetCalibration() {
         library.updateActive(subject: tracker.subject.rawValue) { $0.removeAll() }
+        clearSync()
         persist()
         autofocusOn = false
     }
@@ -532,6 +555,31 @@ final class FocusController: ObservableObject {
     var lensReportedMetres: Double? {
         camera.reportedLensDistance.flatMap { BMDProtocol.metres(fromLensDistance: $0) }
     }
+
+    // MARK: - Auto-sync from the lens's own report
+
+    /// Takes one estimate of how far the focus scale has slid, when the lens has had time to settle after
+    /// the last command (0.8 s; the step test showed moves finish in 0.1-0.3 s). At most one estimate every
+    /// 0.5 s; the offset is the median of the last 7 once at least 3 agree within 0.03.
+    private func sampleSync() {
+        guard autoSync, camera.state == .connected else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastSendChangeAt >= 0.8, now - lastSyncSampleAt >= 0.5, lastSendChangeAt > 0,
+              let report = lensReportedMetres,
+              let e = LensSync.estimate(sentFocus: lastSent, lensReport: report, points: focusMap.points) else { return }
+        lastSyncSampleAt = now
+        syncSamples.append(e)
+        if syncSamples.count > 7 { syncSamples.removeFirst() }
+        syncEstimates = syncSamples.count
+        if let offset = LensSync.combine(syncSamples), abs(offset - syncOffset) >= 0.003 { syncOffset = offset }
+    }
+
+    private func clearSync() {
+        syncSamples.removeAll(); syncEstimates = 0; syncOffset = 0; lastSyncSampleAt = 0
+    }
+
+    /// True when the current mode has at least two marks saved with a lens report.
+    var canAutoSync: Bool { focusMap.points.filter { $0.lensReported.map { $0 < 1000 } ?? false }.count >= 2 }
 
     // MARK: - Re-sync (lens or adapter lost its place)
 
@@ -576,6 +624,7 @@ final class FocusController: ObservableObject {
     func applyResync(_ plan: ResyncPlan) {
         resyncUndo = library.active
         library.shiftActiveFocus(by: plan.delta)
+        clearSync()
         persist()
         engine.reset(); stability.reset()
     }
@@ -584,6 +633,7 @@ final class FocusController: ObservableObject {
         guard let saved = resyncUndo, saved.id == library.activeID else { resyncUndo = nil; return }
         library.restoreProfile(saved)
         resyncUndo = nil
+        clearSync()
         persist()
         engine.reset(); stability.reset()
     }
@@ -614,7 +664,7 @@ final class FocusController: ObservableObject {
 
     func selectProfile(_ id: UUID) {
         guard library.profiles.contains(where: { $0.id == id }) else { return }
-        if id != library.activeID { resyncUndo = nil }
+        if id != library.activeID { resyncUndo = nil; clearSync() }
         library.activeID = id
         persist()
     }

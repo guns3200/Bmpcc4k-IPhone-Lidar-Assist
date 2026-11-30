@@ -880,3 +880,45 @@ final class LensReportedTests: XCTestCase {
         XCTAssertNil(m.points[0].lensReported)
     }
 }
+
+/// Uses the real Sigma 18-35 + Metabones numbers from 30 Nov 2026: marks (focus, lens report)
+/// 0.537/15 cm, 0.639/35 cm, 0.682/59 cm; the slider sweep earlier in the same session showed
+/// 0.821 -> 15 cm, 0.872 -> 21 cm, 0.915 -> 35 cm, i.e. the scale had slid by about +0.28.
+final class LensSyncTests: XCTestCase {
+    private var marks: [FocusPoint] {
+        [FocusPoint(distance: 2.50, focus: 0.682, lensReported: 0.59),
+         FocusPoint(distance: 1.47, focus: 0.639, lensReported: 0.35),
+         FocusPoint(distance: 0.85, focus: 0.537, lensReported: 0.15)]
+    }
+
+    func testMarkFocusHitsMarksExactly() {
+        XCTAssertEqual(LensSync.markFocus(forLensReport: 0.35, points: marks)!, 0.639, accuracy: 1e-9)
+        XCTAssertEqual(LensSync.markFocus(forLensReport: 0.15, points: marks)!, 0.537, accuracy: 1e-9)
+    }
+
+    func testRealSweepGivesAConsistentSlide() {
+        let e = [(0.821, 0.15), (0.872, 0.21), (0.915, 0.35)].compactMap {
+            LensSync.estimate(sentFocus: $0.0, lensReport: $0.1, points: marks)
+        }
+        XCTAssertEqual(e.count, 3)
+        for v in e { XCTAssertEqual(v, 0.28, accuracy: 0.015) }
+        XCTAssertEqual(LensSync.combine(e)!, 0.28, accuracy: 0.015)
+    }
+
+    func testRefusesWhatItCannotPlace() {
+        XCTAssertNil(LensSync.markFocus(forLensReport: .infinity, points: marks))
+        XCTAssertNil(LensSync.markFocus(forLensReport: 0.06, points: marks))      // far outside the marks
+        XCTAssertNil(LensSync.estimate(sentFocus: 0.95, lensReport: 0.15, points: marks)) // slide 0.41 > max
+        let old = marks.map { FocusPoint(distance: $0.distance, focus: $0.focus) }  // marks without reports
+        XCTAssertNil(LensSync.markFocus(forLensReport: 0.35, points: old))
+        let bad = [FocusPoint(distance: 2.5, focus: 0.5, lensReported: 0.59),       // focus falls as lens goes far
+                   FocusPoint(distance: 1.5, focus: 0.6, lensReported: 0.35)]
+        XCTAssertNil(LensSync.markFocus(forLensReport: 0.45, points: bad))
+    }
+
+    func testCombineNeedsAgreement() {
+        XCTAssertNil(LensSync.combine([0.28, 0.27]))                   // too few
+        XCTAssertEqual(LensSync.combine([0.28, 0.27, 0.29])!, 0.28, accuracy: 1e-9)
+        XCTAssertNil(LensSync.combine([0.0, 0.28, 0.1, 0.2]))          // scattered
+    }
+}

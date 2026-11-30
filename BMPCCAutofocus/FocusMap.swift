@@ -405,3 +405,53 @@ enum ProfileStore {
         }
     }
 }
+
+/// Auto-sync for lenses whose adapter loses its place (EF lenses on a Metabones): the lens itself reports
+/// a focus distance (camera metadata 12.12) that survives power cycles, and every mark saved with this
+/// build remembers what the lens reported at that mark. Comparing "what we sent" with "what the marks say
+/// the lens's report means" gives how far the focus scale has slid. Pure, so it is unit-tested.
+enum LensSync {
+    /// Largest slide auto-sync will correct. Bigger is more likely a wrong preset or bad data.
+    static let maxOffset = 0.35
+    /// Estimates must agree this well (median absolute deviation) before the offset is used.
+    static let maxScatter = 0.03
+    static let minEstimates = 3
+
+    /// The focus value (in the scale the marks were made in) that the marks say goes with lens report `r`
+    /// (metres). Interpolates in 1/r between the two nearest marks that have a report. nil with fewer than
+    /// two such marks, outside their range (5 % margin), if the marks disagree with each other (focus not
+    /// rising as the lens report rises), or for infinity.
+    static func markFocus(forLensReport r: Double, points: [FocusPoint]) -> Double? {
+        guard r.isFinite, r > 0, r < 1000 else { return nil }
+        let pairs = points.compactMap { p -> (Double, Double)? in
+            guard let l = p.lensReported, l > 0, l < 1000 else { return nil }
+            return (1.0 / l, p.focus)
+        }.sorted { $0.0 < $1.0 }                         // far (small 1/r) first
+        guard pairs.count >= 2 else { return nil }
+        for k in 1..<pairs.count {                        // far -> near: focus must fall, reports must differ
+            guard pairs[k].0 > pairs[k - 1].0 * 1.001, pairs[k].1 < pairs[k - 1].1 else { return nil }
+        }
+        let x = 1.0 / r
+        guard x >= pairs.first!.0 * 0.95, x <= pairs.last!.0 * 1.05 else { return nil }
+        var i = 0
+        while i < pairs.count - 2 && x > pairs[i + 1].0 { i += 1 }
+        let (x0, f0) = pairs[i], (x1, f1) = pairs[i + 1]
+        return f0 + (f1 - f0) * (x - x0) / (x1 - x0)
+    }
+
+    /// One estimate of the slide: the focus we sent minus the focus the marks associate with the lens's
+    /// report. nil if the report can't be placed or the slide is implausibly large.
+    static func estimate(sentFocus: Double, lensReport: Double, points: [FocusPoint]) -> Double? {
+        guard sentFocus.isFinite, let f = markFocus(forLensReport: lensReport, points: points) else { return nil }
+        let e = sentFocus - f
+        return abs(e) <= maxOffset ? e : nil
+    }
+
+    /// The offset to use from recent estimates: their median, once there are enough and they agree.
+    static func combine(_ estimates: [Double]) -> Double? {
+        guard estimates.count >= minEstimates else { return nil }
+        let med = StabilityMonitor.median(estimates)
+        let mad = StabilityMonitor.median(estimates.map { abs($0 - med) })
+        return mad <= maxScatter ? med : nil
+    }
+}

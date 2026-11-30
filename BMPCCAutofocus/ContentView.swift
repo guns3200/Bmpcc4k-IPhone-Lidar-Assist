@@ -253,6 +253,19 @@ struct ResyncSection: View {
 
     var body: some View {
         Section {
+            Toggle("Auto-sync from the lens", isOn: $controller.autoSync)
+            if controller.autoSync {
+                Group {
+                    if !controller.canAutoSync {
+                        Text("Needs at least 2 marks saved with a lens report (marks made with this version show \"lens said\"). Lenses that report nothing are not affected.")
+                    } else if controller.syncEstimates < LensSync.minEstimates {
+                        Text("Waiting for the lens to settle (\(controller.syncEstimates) of \(LensSync.minEstimates) readings).")
+                    } else {
+                        Text(String(format: "Correcting by %+.3f from the lens's own report.", controller.syncOffset))
+                    }
+                }
+                .font(.footnote).foregroundStyle(.secondary)
+            }
             Button("Re-sync: the subject is sharp now") {
                 switch controller.resyncCheck(focus: focus) {
                 case .ready(let plan): pending = plan; message = nil

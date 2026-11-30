@@ -170,3 +170,18 @@ This build records what the lens reported with every new mark (`FocusPoint.lensR
 marks decode unchanged) and shows "Lens reports" live next to the focus controls. Nothing uses it for
 focusing yet. Next: check that it changes when the app moves focus, and how finely; if it does, Re-sync can
 become automatic (drive to a mark, compare the lens's report with the one saved at that mark, correct).
+
+## 10. Auto-sync from the lens report (30 Nov 2026)
+
+New Face marks (Sigma, 25 mm): 0.85 m focus 0.537 (lens said 15 cm), 1.47 m 0.639 (35 cm), 2.50 m 0.682 (59 cm).
+In a slider sweep earlier in the same session the lens reported 15 cm at 0.821, 21 cm at 0.872, 35 cm at 0.915:
+the same lens positions, 0.28 higher on the focus scale. So the scale slid by about 0.28 **within one session**
+(the lens was pinned at its near end from 0 to about 0.45 during the sweep, so commands past the end stops are
+the likely cause). The lens report itself stayed consistent: 3 independent estimates agreed within 0.01.
+
+`LensSync` (pure, unit-tested with these numbers): estimate = focus sent - focus the marks associate with the
+lens's report (interpolated in 1/report between marks). Taken only 0.8 s after the last command, at most every
+0.5 s; the median of the last 7 is used once 3 agree within 0.03; slides over 0.35 are ignored. The offset is
+added to every autofocus command. It resets when marks change, on Re-sync, and on preset change.
+On by default (Calibrate → Re-sync focus → Auto-sync from the lens); does nothing without marks that carry a
+lens report, so the Panasonic presets are unaffected.
