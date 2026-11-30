@@ -229,6 +229,9 @@ struct FocusProfile: Codable, Equatable, Identifiable {
     var useClosestAnchor: Bool? = nil
     /// Shallow Focus Mode for this lens (optional, so older saved presets decode unchanged; nil = off).
     var shallow: ShallowFocusSettings? = nil
+    /// Ask for a quick focus check (Re-sync) when the camera connects or comes back after a restart.
+    /// Optional, nil = yes. Set false with "Don't ask for this lens" (e.g. a native lens that never drifts).
+    var checkOnConnect: Bool? = nil
 
     /// Known closest focus: the saved value, or 25 cm for the Panasonic 7-14mm presets (its published
     /// minimum focus distance, the same at every focal length).
@@ -329,6 +332,11 @@ struct ProfileLibrary: Codable, Equatable {
     mutating func setActiveClosestFocus(_ metres: Double?) {
         guard let i = profiles.firstIndex(where: { $0.id == activeID }) else { return }
         profiles[i].closestFocusM = metres.flatMap { $0 > 0.05 ? $0 : nil }
+    }
+
+    mutating func setActiveCheckOnConnect(_ on: Bool) {
+        guard let i = profiles.firstIndex(where: { $0.id == activeID }) else { return }
+        profiles[i].checkOnConnect = on
     }
 
     mutating func setActiveUseClosestAnchor(_ on: Bool) {

@@ -18,6 +18,11 @@ final class FocusController: ObservableObject {
         didSet { if autofocusOn { snapOnNextUpdate = true } }
     }
     @Published private(set) var library: ProfileLibrary
+    /// Set when the camera connects for the first time this run, or comes back after being away long
+    /// enough to have been switched off. AF is paused and the main screen offers a quick focus check.
+    @Published var needsFocusCheck = false
+    private var disconnectedAt: TimeInterval?
+    private var hasConnectedThisRun = false
     var focusMap: FocusMap { library.active.map(for: tracker.subject.rawValue) }
 
     /// The curve the live loop focuses with: this mode's marks plus, when enabled, the lens's closest
@@ -75,8 +80,10 @@ final class FocusController: ObservableObject {
     }
     /// Auto-sync: correct the focus scale from what the lens itself reports (only for marks saved with a
     /// lens report). On by default; it does nothing for lenses that report nothing.
-    @Published var autoSync: Bool = UserDefaults.standard.object(forKey: "settings.autoSyncLens") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(autoSync, forKey: "settings.autoSyncLens"); clearSync() }
+    /// EXPERIMENTAL, off by default: in the first field test (30 Nov 2026) it pulled a correctly re-synced
+    /// Sigma out of focus, so the lens report is not yet trusted. New key so earlier "on" is not carried over.
+    @Published var autoSync: Bool = UserDefaults.standard.object(forKey: "settings.autoSyncLens.v2") as? Bool ?? false {
+        didSet { UserDefaults.standard.set(autoSync, forKey: "settings.autoSyncLens.v2"); clearSync() }
     }
     /// The slide currently being corrected (added to every focus command). 0 when not in use.
     @Published private(set) var syncOffset: Double = 0
@@ -169,6 +176,11 @@ final class FocusController: ObservableObject {
         camera.$reportedZoomMM
             .receive(on: DispatchQueue.main)
             .sink { [weak self] mm in self?.zoomChanged(mm) }
+            .store(in: &cancellables)
+        camera.$state
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] state in self?.cameraStateChanged(state) }
             .store(in: &cancellables)
         camera.$reportedLensDistance
             .receive(on: DispatchQueue.main)
@@ -268,7 +280,8 @@ final class FocusController: ObservableObject {
 
         sampleSync()
         guard autofocusOn, let mapTarget = map.focus(forInverseDistance: out.target) else { return }
-        let target = min(max(mapTarget + (autoSync ? syncOffset : 0), 0), 1)
+        let range = Self.safeFocusRange(marks: focusMap, anchorOn: activeProfile.anchorEnabled)
+        let target = min(max(mapTarget + (autoSync ? syncOffset : 0), range.lowerBound), range.upperBound)
         if snapOnNextUpdate {
             snapOnNextUpdate = false
             // Start from where the lens really is if the camera tells us, else from the target.
@@ -554,6 +567,59 @@ final class FocusController: ObservableObject {
     /// nil when the camera or lens reports nothing; .infinity when it reports infinity.
     var lensReportedMetres: Double? {
         camera.reportedLensDistance.flatMap { BMDProtocol.metres(fromLensDistance: $0) }
+    }
+
+    // MARK: - End-stop guard and reconnect check
+
+    /// How far past the marks autofocus may go: the subject can be a little nearer or farther than the
+    /// marks, but commands never run on toward the lens's end stops (on the Sigma + Metabones, driving into
+    /// a stop is the likely cause of the focus scale sliding, 30 Nov 2026).
+    static let safeMargin = 0.10
+
+    /// The focus values autofocus may command for this preset: the marks' focus range plus `safeMargin`,
+    /// down to 0 only when the closest-focus anchor is on (it deliberately sends the lens to its near limit).
+    /// Without usable marks, 0...1 (AF is not allowed then anyway).
+    static func safeFocusRange(marks: FocusMap, anchorOn: Bool, margin: Double = safeMargin) -> ClosedRange<Double> {
+        let f = marks.points.map(\.focus)
+        guard marks.isUsable, let lo = f.min(), let hi = f.max() else { return 0...1 }
+        let low = anchorOn ? 0 : max(lo - margin, 0)
+        let high = min(hi + margin, 1)
+        return low...max(high, low)
+    }
+
+    /// A gap this long means the camera was probably switched off, not a brief radio drop-out.
+    static let restartGap: TimeInterval = 5
+
+    /// Whether a (re)connection should pause AF and ask for a focus check. Pure, so it is unit-tested.
+    /// `awayFor` nil = the first connection this run.
+    static func reconnectNeedsCheck(awayFor: TimeInterval?, presetWantsCheck: Bool, hasMarks: Bool) -> Bool {
+        guard presetWantsCheck, hasMarks else { return false }
+        guard let away = awayFor else { return true }
+        return away >= restartGap
+    }
+
+    private func cameraStateChanged(_ state: BMDCamera.State) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if state == .connected {
+            let away: TimeInterval? = hasConnectedThisRun ? (disconnectedAt.map { now - $0 } ?? 0) : nil
+            if Self.reconnectNeedsCheck(awayFor: away,
+                                        presetWantsCheck: activeProfile.checkOnConnect ?? true,
+                                        hasMarks: focusMap.isUsable) {
+                autofocusOn = false          // never resume on a scale that may have slid
+                needsFocusCheck = true
+            }
+            hasConnectedThisRun = true
+            disconnectedAt = nil
+        } else if hasConnectedThisRun, disconnectedAt == nil {
+            disconnectedAt = now
+        }
+    }
+
+    /// "Don't ask for this lens" on the focus-check prompt.
+    func stopAskingFocusCheckForThisLens() {
+        library.setActiveCheckOnConnect(false)
+        persist()
+        needsFocusCheck = false
     }
 
     // MARK: - Auto-sync from the lens's own report

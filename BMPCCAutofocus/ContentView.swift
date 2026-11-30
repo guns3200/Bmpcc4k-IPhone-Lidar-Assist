@@ -80,6 +80,9 @@ struct ContentView: View {
         }
         .onChange(of: showWizard) { if $0 { panelsHidden = false } }
         .sheet(isPresented: $showCamera) { CameraSheet(camera: controller.camera) }
+        .sheet(isPresented: $controller.needsFocusCheck) {
+            FocusCheckSheet(controller: controller, camera: controller.camera)
+        }
         .sheet(isPresented: $showCalibration) {
             CalibrationSheet(controller: controller, camera: controller.camera, tracker: controller.tracker,
                              onGuide: { showCalibration = false; showWizard = true })
@@ -226,6 +229,57 @@ struct BodyLearningPanel: View {
 /// One-tap Re-sync: when the lens or adapter has lost its place between sessions, the user makes the
 /// subject sharp at one distance with the Lens focus slider, and every mark of this preset slides by the
 /// same amount. Shows the change before applying it, and offers Undo.
+/// Pops up when the camera connects (or comes back after a restart): AF is paused, the user makes the
+/// subject sharp and taps Re-sync, or skips. Two taps instead of a trip into Calibrate.
+struct FocusCheckSheet: View {
+    @ObservedObject var controller: FocusController
+    @ObservedObject var camera: BMDCamera
+    @State private var focus: Double = 0.5
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text("Adapted lenses can land focus in a slightly different place after the camera restarts. Put the subject 1-2 m away, drag until the eyes are sharp on the camera, then tap Re-sync. If it is already sharp, tap Skip.")
+                        .font(.footnote)
+                }
+                Section("Lens focus: \(controller.activeProfile.name)") {
+                    Slider(value: Binding(get: { focus }, set: { focus = $0; controller.manualFocus($0) }), in: 0...1)
+                    HStack {
+                        Button("−") { nudge(-0.005) }.buttonStyle(.bordered)
+                        Spacer()
+                        Text(String(format: "%.3f", focus)).monospacedDigit()
+                        Spacer()
+                        Button("+") { nudge(0.005) }.buttonStyle(.bordered)
+                    }
+                    LensReportView(camera: camera)
+                }
+                ResyncSection(controller: controller, focus: focus)
+                Section {
+                    Button("Done: turn autofocus on") {
+                        controller.needsFocusCheck = false
+                        controller.autofocusOn = true
+                        dismiss()
+                    }
+                    .disabled(!controller.focusMap.isUsable)
+                    Button("Skip") { controller.needsFocusCheck = false; dismiss() }
+                    Button("Don't ask for this lens") { controller.stopAskingFocusCheckForThisLens(); dismiss() }
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Quick focus check")
+            .navigationBarTitleDisplayMode(.inline)
+            .onAppear { focus = controller.commandedFocus }
+        }
+    }
+
+    private func nudge(_ d: Double) {
+        focus = min(max(focus + d, 0), 1)
+        controller.manualFocus(focus)
+    }
+}
+
 /// Live "what the lens says its focus distance is", from the camera's lens metadata. Shown next to the
 /// focus controls so the user (and later the app) can see whether the lens is where the marks expect.
 struct LensReportView: View {
@@ -253,7 +307,7 @@ struct ResyncSection: View {
 
     var body: some View {
         Section {
-            Toggle("Auto-sync from the lens", isOn: $controller.autoSync)
+            Toggle("Auto-sync from the lens (experimental)", isOn: $controller.autoSync)
             if controller.autoSync {
                 Group {
                     if !controller.canAutoSync {
@@ -765,7 +819,7 @@ struct CalibrationSheet: View {
                 } header: {
                     Text("Lens closest focus")
                 } footer: {
-                    Text("Nearer than your nearest mark, focus heads for this point instead of guessing. To check it: put something with detail this far from the sensor mark (⦵) on the camera, tap Test, and look at focus peaking. Panasonic 7-14mm: 25 cm.")
+                    Text("Nearer than your nearest mark, focus heads for this point instead of guessing. To check it: put something with detail this far from the sensor mark (⦵) on the camera, tap Test, and look at focus peaking. Panasonic 7-14mm: 25 cm. Leave this off for lenses on an adapter (Sigma + Metabones): sending them to the end of their range can make them lose their place. With it off, autofocus stays within your marks plus a small margin.")
                 }
 
                 Section {

@@ -185,3 +185,23 @@ lens's report (interpolated in 1/report between marks). Taken only 0.8 s after t
 added to every autofocus command. It resets when marks change, on Re-sync, and on preset change.
 On by default (Calibrate → Re-sync focus → Auto-sync from the lens); does nothing without marks that carry a
 lens report, so the Panasonic presets are unaffected.
+
+**Field result, same day:** after a manual Re-sync made the Sigma sharp and steady at 1.5 m, switching
+Auto-sync on pulled it out of focus within seconds (earlier it also hunted). So the lens's report does not
+track sharp focus reliably enough on this lens/adapter (likely a stale or direction-dependent report).
+Auto-sync is now **off by default and marked experimental** (new settings key, so the earlier "on" is not
+carried over). Manual Re-sync is the supported method.
+
+## 11. Directive v2, step 2: safety (30 Nov 2026)
+
+- **1.1 End-stop guard.** Autofocus commands are clamped to the preset's marks' focus range plus 0.10
+  (`FocusController.safeFocusRange`), down to 0 only when the closest-focus anchor is on. The map's own
+  extrapolation (25 % past the end marks, then hold) fits inside this for the Sigma marks (unit-tested). The
+  anchor's help text now says to leave it off for adapted lenses.
+- **1.3 + 4.2 Focus check on connect.** On the first connection of a run, or when the camera comes back after
+  5 s or more away (probably switched off), AF pauses and a "Quick focus check" sheet appears: slider, fine
+  steps, lens report, Re-sync, "Done: turn autofocus on", Skip, "Don't ask for this lens" (per preset,
+  `FocusProfile.checkOnConnect`, optional). A shorter radio drop-out changes nothing (no snap, no jump).
+- **Already in place (checked, not changed):** one write in flight with a 0.5 s timeout, newer values replace
+  waiting ones, the queue is cleared on disconnect (4.1); any manual slider move switches AF off (4.3).
+  Not yet: detecting a hand turn of the focus ring.

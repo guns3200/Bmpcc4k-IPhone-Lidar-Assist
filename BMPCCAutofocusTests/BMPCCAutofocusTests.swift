@@ -922,3 +922,58 @@ final class LensSyncTests: XCTestCase {
         XCTAssertNil(LensSync.combine([0.0, 0.28, 0.1, 0.2]))          // scattered
     }
 }
+
+// MARK: - End-stop guard and reconnect check (directive v2, items 1.1, 1.3, 4.2)
+
+final class SafetyTests: XCTestCase {
+    private var sigma: FocusMap {
+        var m = FocusMap()
+        m.add(distance: 2.50, focus: 0.682); m.add(distance: 1.47, focus: 0.639); m.add(distance: 0.85, focus: 0.537)
+        return m
+    }
+
+    func testSafeRangeIsMarksPlusMarginWithoutAnchor() {
+        let r = FocusController.safeFocusRange(marks: sigma, anchorOn: false)
+        XCTAssertEqual(r.lowerBound, 0.437, accuracy: 1e-9)
+        XCTAssertEqual(r.upperBound, 0.782, accuracy: 1e-9)
+    }
+
+    func testAnchorAllowsTheNearEnd() {
+        let r = FocusController.safeFocusRange(marks: sigma, anchorOn: true)
+        XCTAssertEqual(r.lowerBound, 0)
+        XCTAssertEqual(r.upperBound, 0.782, accuracy: 1e-9)
+    }
+
+    func testRangeStaysInsideZeroToOne() {
+        var m = FocusMap(); m.add(distance: 1, focus: 0.03); m.add(distance: 3, focus: 0.97)
+        let r = FocusController.safeFocusRange(marks: m, anchorOn: false)
+        XCTAssertEqual(r.lowerBound, 0); XCTAssertEqual(r.upperBound, 1)
+        XCTAssertEqual(FocusController.safeFocusRange(marks: FocusMap(), anchorOn: false), 0...1)
+    }
+
+    func testMapExtrapolationInsideTheMarksStaysUnclamped() {
+        // 25 % nearer than the nearest mark is the furthest the map extrapolates; it must fit the margin.
+        let m = sigma
+        let r = FocusController.safeFocusRange(marks: m, anchorOn: false)
+        let f = m.focus(forDistance: 0.85 * 0.75)!
+        XCTAssertTrue(r.contains(f), "extrapolated \(f) outside \(r)")
+    }
+
+    func testReconnectCheck() {
+        typealias C = FocusController
+        XCTAssertTrue(C.reconnectNeedsCheck(awayFor: nil, presetWantsCheck: true, hasMarks: true))    // first connect
+        XCTAssertFalse(C.reconnectNeedsCheck(awayFor: 1.5, presetWantsCheck: true, hasMarks: true))   // radio blip
+        XCTAssertTrue(C.reconnectNeedsCheck(awayFor: 30, presetWantsCheck: true, hasMarks: true))     // restarted
+        XCTAssertFalse(C.reconnectNeedsCheck(awayFor: 30, presetWantsCheck: false, hasMarks: true))   // "don't ask"
+        XCTAssertFalse(C.reconnectNeedsCheck(awayFor: nil, presetWantsCheck: true, hasMarks: false))  // nothing to check
+    }
+
+    func testCheckOnConnectIsOptionalAndPerPreset() {
+        var lib = ProfileLibrary()
+        XCTAssertNil(lib.active.checkOnConnect)
+        lib.setActiveCheckOnConnect(false)
+        XCTAssertEqual(lib.active.checkOnConnect, false)
+        let data = try! JSONEncoder().encode(lib)
+        XCTAssertEqual(try! JSONDecoder().decode(ProfileLibrary.self, from: data).active.checkOnConnect, false)
+    }
+}
