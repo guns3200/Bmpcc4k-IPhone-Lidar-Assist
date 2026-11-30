@@ -121,13 +121,17 @@ final class FocusController: ObservableObject {
     private var learnFace = StabilityMonitor()
     private var learnPauseUntil: TimeInterval = 0
     private let speech = AVSpeechSynthesizer()
-    private var lastSpokenAt: TimeInterval = 0
-    private var lastSpokenKey = ""
     private var guideFace: Double?          // smoothed face distance for spoken directions
     private var holdStart: TimeInterval?    // when the person arrived on the spot (3 s countdown)
     private var lastDirectionAt: TimeInterval = -100   // last spoken "step forward/back"
     private static let holdSeconds = 3.0
-    private static let directionGap = 3.0   // time to move after a direction before the next one
+    private static let directionGap = 2.5   // quiet time to move AFTER a sentence finishes, before the next one
+    private var lastSpeakingAt: TimeInterval = -100   // last moment the voice was still talking
+    /// True when the voice has finished and you have had time to act on it.
+    private func voiceIsFree(_ now: TimeInterval) -> Bool {
+        if speech.isSpeaking { lastSpeakingAt = now; return false }
+        return now - lastSpeakingAt >= Self.directionGap
+    }
     private var pendingTrend: MotionTrend = .unknown
     private var pendingTrendSince: TimeInterval = 0
 
@@ -496,7 +500,6 @@ final class FocusController: ObservableObject {
         learnBody.reset(); learnFace.reset()
         learnPauseUntil = 0
         guideFace = nil
-        lastSpokenKey = ""
         holdStart = nil
         lastDirectionAt = -100
         var state = BodyLearning()
@@ -504,8 +507,9 @@ final class FocusController: ObservableObject {
         state.message = "Mark 1 of 3: stand about \(Self.metres(state.targets[0])) from the camera, facing it."
         bodyLearning = state
         tracker.setLearnFromFace(true)
+        lastSpeakingAt = ProcessInfo.processInfo.systemUptime
         say("Body calibration. Mark 1. Stand about \(Self.metres(state.targets[0])) from the camera, facing it.",
-            key: "start", force: true)
+            queue: true)
     }
 
     func stopBodyLearning() {
@@ -560,7 +564,7 @@ final class FocusController: ObservableObject {
             state.onSpot = false
             state.message = "\(markLabel): stand facing the camera with your shoulders in view."
             holdStart = nil
-            say("Stand facing the camera.", key: "body")
+            if voiceIsFree(now) { say("Stand facing the camera.", queue: false) }
             if state != bodyLearning { bodyLearning = state }
             return
         }
@@ -577,7 +581,7 @@ final class FocusController: ObservableObject {
                 state.onSpot = false
                 state.message = "\(markLabel): face the camera so it can see your face and shoulders."
                 holdStart = nil
-                say("Turn to face the camera.", key: "face")
+                if voiceIsFree(now) { say("Turn to face the camera.", queue: false) }
                 if state != bodyLearning { bodyLearning = state }
                 return
             }
@@ -592,29 +596,34 @@ final class FocusController: ObservableObject {
         // 3 s to move before the next one, so it never stacks instructions while you are still walking.
         let error = g - target                       // + = too far away
         let tolerance = max(0.12, (beyondFace ? 0.10 : 0.08) * target)
-        let canDirect = now - lastDirectionAt >= Self.directionGap
+        // The voice NEVER cuts itself off: a new instruction is only spoken once the last sentence has
+        // finished AND you have had about 2.5 s to act on it. The instruction comes first in the sentence
+        // ("Step back about half a metre"), then where you are now.
+        let free = voiceIsFree(now)
         if abs(error) > tolerance {
             let wasHolding = holdStart != nil
             holdStart = nil
             state.onSpot = false
             let move = error > 0 ? "step forward" : "step back"
             state.message = "\(markLabel): \(move) about \(Self.spoken(error)) (now about \(Self.metres(g)), aim for \(Self.metres(target)))."
-            if wasHolding {
-                say("You moved. You're at about \(Self.metres(g)). \(move.capitalized) about \(Self.spoken(error)).",
-                    key: "moved", force: true)
-                lastDirectionAt = now
-            } else if canDirect {
-                say("You're at about \(Self.metres(g)). \(move.capitalized) about \(Self.spoken(error)).",
-                    key: error > 0 ? "fwd" : "back", force: true)
+            if free {
+                say((wasHolding ? "You moved. " : "") + "\(move.capitalized) about \(Self.spoken(error)). You're at \(Self.metres(g)).",
+                    queue: false)
                 lastDirectionAt = now
             }
         } else {
-            // On the spot: a spoken 3-2-1 countdown. The mark is saved only after the full hold, if the
-            // person stayed on the spot and both readings are steady.
+            // On the spot: a spoken 3-2-1 countdown, which starts only once the voice is free, so it never
+            // talks over a direction. The mark is saved only after the full hold, if the person stayed on the
+            // spot and both readings are steady.
             state.onSpot = true
             if holdStart == nil {
+                guard !speech.isSpeaking else {
+                    state.message = "\(markLabel): right there. Hold still…"
+                    if state != bodyLearning { bodyLearning = state }
+                    return
+                }
                 holdStart = now
-                say("Right there. Hold still. Three. Two. One.", key: "count", force: true)
+                say("Right there. Hold still. Three. Two. One.", queue: false)
             }
             let held = now - (holdStart ?? now)
             let rb = learnBody.assess(now: now)
@@ -654,7 +663,7 @@ final class FocusController: ObservableObject {
                     if state.learned.count >= BodyLearning.target {
                         state.done = true
                         state.message = "Done. Body is calibrated for \(activeProfile.name). The far mark is estimated: check it with focus peaking."
-                        say("Got it. Body calibration complete.", key: "done", force: true)
+                        say("Got it. Body calibration complete.", queue: true)
                         tracker.setLearnFromFace(false)
                     } else {
                         let next = state.targets[state.learned.count]
@@ -663,7 +672,7 @@ final class FocusController: ObservableObject {
                             + (nextBeyond ? " This one is past your Face calibration. If you can't get that far, tap Stop: your marks are saved." : "")
                         say("Got it. Mark \(state.learned.count) saved. Mark \(state.learned.count + 1): "
                             + (nextBeyond ? "step back to about " : "stand about ") + "\(Self.metres(next)) from the camera.",
-                            key: "saved\(state.learned.count)", force: true)
+                            queue: true)
                     }
                 } else {
                     state.message = "\(markLabel): right there. Hold still…"
@@ -675,24 +684,19 @@ final class FocusController: ObservableObject {
         if state != bodyLearning { bodyLearning = state }
     }
 
-    /// Spoken prompts, because during solo setup you are across the room from the phone. A new kind of
-    /// prompt is spoken straight away; the same prompt repeats at most every 4 s and never talks over itself.
-    private func say(_ text: String, key: String = "", force: Bool = false) {
-        let now = ProcessInfo.processInfo.systemUptime
-        let changed = key != lastSpokenKey
-        if !force {
-            if !changed && now - lastSpokenAt < 4 { return }
-            if speech.isSpeaking && !changed { return }
-        }
-        lastSpokenAt = now
-        lastSpokenKey = key
+    /// Spoken prompts, because during solo setup you are across the room from the phone.
+    /// Nothing ever stops a sentence part-way. `queue: true` (announcements such as "Got it, mark 2 saved")
+    /// waits its turn behind whatever is being said. `queue: false` (directions) is dropped if the voice is
+    /// busy; callers only send one when `voiceIsFree`, so the next direction comes after a quiet gap.
+    private func say(_ text: String, queue: Bool) {
+        if speech.isSpeaking && !queue { return }
         try? AVAudioSession.sharedInstance().setCategory(.playback, options: [.duckOthers])
         try? AVAudioSession.sharedInstance().setActive(true)
-        if speech.isSpeaking { speech.stopSpeaking(at: .word) }
         let utterance = AVSpeechUtterance(string: text)
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.85     // a little slower: you are across the room
         utterance.postUtteranceDelay = 0.3
         speech.speak(utterance)
+        lastSpeakingAt = ProcessInfo.processInfo.systemUptime
     }
 
     /// Every change to presets and marks goes through here, so nothing waits for a "Save" button.

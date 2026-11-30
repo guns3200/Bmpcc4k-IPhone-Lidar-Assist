@@ -86,6 +86,13 @@ replaced. The 20 cm offset is applied exactly as before.
   walk, untested on a real rig.**
 - **Cross-signal fusion** is limited to: size distance (confidence-weighted) + face->body ratio
   bridge + optional ARKit ego-motion. There is no second independent depth signal on an iPhone 14.
+- **Voice never cuts itself off (field bug: directions were interrupted mid-sentence)**: no `stopSpeaking` anywhere.
+  Directions are spoken only when the voice has finished AND 2.5 s have passed since (`voiceIsFree`), with the
+  instruction first ("Step back about half a metre. You're at 2.4 metres."); the 3-2-1 countdown waits for silence;
+  "Got it / complete" announcements queue behind whatever is playing.
+- **Field-verified**: focus 0.0 = the Panasonic 7-14mm's closest focus (palm at 25 cm from the sensor mark was sharp),
+  so the closest-focus anchor's assumption holds for this lens. User judged close-up Body tracking acceptable down to
+  where the phone can still see the body; closer than that, manual focus.
 - **Solo calibration pacing (user: "too fast")**: directions now say where you are ("You're at about 2.4 metres.
   Step back about half a metre."), wait 3 s before the next direction, and on the spot a spoken "Three. Two. One."
   countdown; the mark saves only after the full 3 s hold with steady readings. Leaving the spot during the countdown
