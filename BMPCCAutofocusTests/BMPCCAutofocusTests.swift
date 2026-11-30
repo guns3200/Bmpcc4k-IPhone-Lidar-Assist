@@ -814,3 +814,48 @@ final class ShallowFocusTests: XCTestCase {
         XCTAssertLessThanOrEqual(e.output(t)!.target, max(1 / 0.9, e.x) + 1e-12)
     }
 }
+
+// MARK: - Re-sync and preset switching
+
+final class ResyncTests: XCTestCase {
+    func testShiftFocusSlidesEveryModeOfActivePresetOnly() {
+        var lib = ProfileLibrary()
+        lib.updateActive(subject: "face") { $0.add(distance: 0.9, focus: 0.726); $0.add(distance: 1.5, focus: 0.816) }
+        lib.updateActive(subject: "body") { $0.add(distance: 1.5, focus: 0.80); $0.add(distance: 3, focus: 0.85) }
+        let sigmaID = lib.activeID
+        lib.add(name: "Panasonic", focalLengthMM: 14)
+        lib.updateActive(subject: "face") { $0.add(distance: 1, focus: 0.3); $0.add(distance: 2, focus: 0.5) }
+        let panasonic = lib.active
+        lib.activeID = sigmaID
+        lib.shiftActiveFocus(by: -0.09)
+        let s = lib.active
+        XCTAssertEqual(s.map.focus(forDistance: 0.9)!, 0.636, accuracy: 1e-9)
+        XCTAssertEqual(s.map.focus(forDistance: 1.5)!, 0.726, accuracy: 1e-9)
+        XCTAssertEqual(s.map(for: "body").focus(forDistance: 3)!, 0.76, accuracy: 1e-9)
+        XCTAssertEqual(s.map.points.map(\.distance).sorted(), [0.9, 1.5])            // distances unchanged
+        XCTAssertEqual(lib.profiles.first { $0.id == panasonic.id }, panasonic)       // other lens untouched
+    }
+
+    func testShiftFocusClampsAndRestoreUndoes() {
+        var lib = ProfileLibrary()
+        lib.updateActive(subject: "face") { $0.add(distance: 1, focus: 0.05); $0.add(distance: 2, focus: 0.98) }
+        let before = lib.active
+        lib.shiftActiveFocus(by: 0.1)
+        XCTAssertEqual(lib.active.map.points.map(\.focus).max()!, 1.0, accuracy: 1e-12)
+        lib.restoreProfile(before)
+        XCTAssertEqual(lib.active, before)
+    }
+
+    func testNearestPrefersActiveTwinWithSameFocalLength() {
+        var lib = ProfileLibrary()
+        lib.renameActive("25 mm"); lib.setActiveFocalLength(25)
+        let first = lib.activeID
+        lib.duplicateActive()                       // "25 mm copy", also 25 mm, now active
+        let copy = lib.activeID
+        XCTAssertEqual(lib.nearest(toMM: 25, preferring: copy)?.id, copy)    // stays on the copy
+        XCTAssertEqual(lib.nearest(toMM: 25, preferring: first)?.id, first)
+        XCTAssertNotNil(lib.nearest(toMM: 25))                               // old behaviour still answers
+        lib.add(name: "35 mm", focalLengthMM: 35)
+        XCTAssertEqual(lib.nearest(toMM: 35, preferring: copy)?.name, "35 mm")  // a better match still wins
+    }
+}

@@ -139,3 +139,21 @@ Record camera + phone with a clap. Run the lens step test once on each lens.
 - Acceleration is not modelled explicitly; stops are handled by the motion fade.
 - The adapter and lens motor delay can only be measured with the step test.
 - The prompt mentions TypeScript; this app is Swift, so type safety is the Swift compiler's.
+
+## 8. Field result and fixes (30 Nov 2026)
+
+**Field test (laptop face, Sigma at 25 mm, Shallow on):** tracking was smooth and steady. Eyes were sharp at
+about 1.9-2 m and mostly sharp while moving, but **soft at 1.1 m and 0.9 m even when still**: the laptop
+keyboard (nearer) was sharper than the screen, so focus sat in front of the face. The app sent focus 0.635 at
+0.9 m, while the marks from earlier the same night said 0.726 at 0.91 m. The whole curve was about 0.08 lower:
+the app was working from different marks than the earlier session. This is a calibration offset, not lag.
+
+**Fixes in this build:**
+- **Preset jump bug.** With two presets at the same focal length (e.g. "25 mm" and "25 mm copy"), "Switch
+  preset by camera's zoom reading" jumped to the first one on every zoom report. It now stays on the preset
+  you picked when it matches equally well (`ProfileLibrary.nearest(toMM:preferring:)`, unit-tested).
+- **Re-sync** (Calibrate → Re-sync focus). An EF lens on the Metabones has no absolute focus position, so the
+  same focus number can land somewhere else after a power cycle. Stand at one distance between your marks, make
+  yourself sharp with the Lens focus slider, hold still, tap Re-sync. The app shows the change, then slides
+  every mark of that preset (all modes) by the same amount. Distances are unchanged, other presets are not
+  touched, changes over 0.25 are refused, and Undo puts the marks back.

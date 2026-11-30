@@ -223,6 +223,48 @@ struct BodyLearningPanel: View {
 }
 
 /// Shallow Focus Mode for the active lens preset (primary target f/2.0). Saved with the preset.
+/// One-tap Re-sync: when the lens or adapter has lost its place between sessions, the user makes the
+/// subject sharp at one distance with the Lens focus slider, and every mark of this preset slides by the
+/// same amount. Shows the change before applying it, and offers Undo.
+struct ResyncSection: View {
+    @ObservedObject var controller: FocusController
+    let focus: Double
+    @State private var pending: FocusController.ResyncPlan?
+    @State private var message: String?
+
+    var body: some View {
+        Section {
+            Button("Re-sync: the subject is sharp now") {
+                switch controller.resyncCheck(focus: focus) {
+                case .ready(let plan): pending = plan; message = nil
+                case .rejected(let why): message = why
+                }
+            }
+            .disabled(!controller.focusMap.isUsable)
+            if let note = message { Text(note).font(.footnote).foregroundStyle(.orange) }
+            if controller.resyncUndo != nil {
+                Button("Undo re-sync", role: .destructive) { controller.undoResync(); message = "Marks put back." }
+            }
+        } header: {
+            Text("Re-sync focus")
+        } footer: {
+            Text("If focus was right last session but is off now (the lens or adapter lost its place), stand at one distance between your marks, drag Lens focus until you are sharp on the camera, hold still, and tap Re-sync. All marks of this preset move by the same amount; distances stay the same.")
+        }
+        .confirmationDialog("Re-sync this preset?", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+                            titleVisibility: .visible, presenting: pending) { plan in
+            Button(String(format: "Move all marks by %+.3f", plan.delta)) {
+                controller.applyResync(plan)
+                message = String(format: "Re-synced at %.2f m: marks moved by %+.3f.", plan.distance, plan.delta)
+                pending = nil
+            }
+            Button("Cancel", role: .cancel) { pending = nil }
+        } message: { plan in
+            Text(String(format: "At %.2f m your marks say focus %.3f; you found it sharp at %.3f. Every mark of %@ (all modes) moves by %+.3f.",
+                        plan.distance, plan.expected, plan.focus, controller.activeProfile.name, plan.delta))
+        }
+    }
+}
+
 struct ShallowFocusSection: View {
     @ObservedObject var controller: FocusController
     @State private var showAdvanced = false
@@ -725,6 +767,8 @@ struct CalibrationSheet: View {
                     }
                     .disabled(controller.distance == nil)
                 }
+
+                ResyncSection(controller: controller, focus: focus)
 
                 Section("Calibration points: \(tracker.subject.title)") {
                     ForEach(controller.focusMap.points) { p in

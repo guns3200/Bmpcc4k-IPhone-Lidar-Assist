@@ -207,7 +207,8 @@ final class FocusController: ObservableObject {
     }
 
     private func zoomChanged(_ mm: Int?) {
-        guard autoSwitchByZoom, let mm, let p = library.nearest(toMM: mm), p.id != library.activeID else { return }
+        guard autoSwitchByZoom, let mm, let p = library.nearest(toMM: mm, preferring: library.activeID),
+              p.id != library.activeID else { return }
         selectProfile(p.id)
     }
 
@@ -525,6 +526,61 @@ final class FocusController: ObservableObject {
         autofocusOn = false
     }
 
+    // MARK: - Re-sync (lens or adapter lost its place)
+
+    struct ResyncPlan: Equatable {
+        let distance: Double     // steady phone reading (with offset), metres
+        let expected: Double     // what the current marks say for that distance
+        let focus: Double        // what the user found sharp
+        var delta: Double { focus - expected }
+    }
+
+    enum ResyncCheck: Equatable {
+        case ready(ResyncPlan)
+        case rejected(String)
+    }
+
+    /// The largest slide Re-sync will apply. Anything bigger is more likely the wrong preset, the wrong
+    /// distance, or a changed face-width setting, and needs a fresh calibration instead.
+    static let maxResyncDelta = 0.25
+
+    /// The preset as it was before the last Re-sync, for Undo. Cleared when another preset is selected.
+    @Published private(set) var resyncUndo: FocusProfile?
+
+    /// Checks whether "the subject is sharp at `focus` right now" can re-sync the marks. Needs a steady,
+    /// confident reading inside the calibrated range of the current mode. Changes nothing.
+    func resyncCheck(focus: Double) -> ResyncCheck {
+        let map = focusMap
+        guard map.isUsable else { return .rejected("This mode needs at least two marks first.") }
+        let reading = calibrationReading()
+        guard reading.isGood, let d = reading.distance else { return .rejected(reading.advice) }
+        if map.outsideFraction(forInverse: 1.0 / d) > 0.10 {
+            return .rejected(String(format: "The subject reads %.2f m, outside your marks. Stand between your nearest and farthest mark.", d))
+        }
+        guard let expected = map.focus(forDistance: d) else { return .rejected("No subject found") }
+        let plan = ResyncPlan(distance: d, expected: expected, focus: focus)
+        if abs(plan.delta) > Self.maxResyncDelta {
+            return .rejected(String(format: "That is a big change (%+.3f). Check the preset and the face-width setting, or redo the calibration.", plan.delta))
+        }
+        return .ready(plan)
+    }
+
+    /// Slides every mode's marks in the active preset by the plan's delta. Undo puts them back.
+    func applyResync(_ plan: ResyncPlan) {
+        resyncUndo = library.active
+        library.shiftActiveFocus(by: plan.delta)
+        persist()
+        engine.reset(); stability.reset()
+    }
+
+    func undoResync() {
+        guard let saved = resyncUndo, saved.id == library.activeID else { resyncUndo = nil; return }
+        library.restoreProfile(saved)
+        resyncUndo = nil
+        persist()
+        engine.reset(); stability.reset()
+    }
+
     // MARK: - Backup
 
     /// Every lens setup and mark, as text you can paste somewhere safe.
@@ -551,6 +607,7 @@ final class FocusController: ObservableObject {
 
     func selectProfile(_ id: UUID) {
         guard library.profiles.contains(where: { $0.id == id }) else { return }
+        if id != library.activeID { resyncUndo = nil }
         library.activeID = id
         persist()
     }

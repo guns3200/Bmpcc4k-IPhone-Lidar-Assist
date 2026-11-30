@@ -48,6 +48,14 @@ struct FocusMap: Codable, Equatable {
         points.sort { $0.inverse < $1.inverse }
     }
 
+    /// Moves every mark's focus value by `delta` (clamped to 0...1). Used by Re-sync when the lens or
+    /// adapter has lost its place: the curve keeps its shape and slides along the focus scale.
+    /// Distances are untouched.
+    mutating func shiftFocus(by delta: Double) {
+        guard delta != 0, delta.isFinite else { return }
+        for i in points.indices { points[i].focus = min(max(points[i].focus + delta, 0), 1) }
+    }
+
     func focus(forDistance d: Double) -> Double? {
         guard d > 0 else { return nil }
         return focus(forInverseDistance: 1.0 / d)
@@ -281,6 +289,23 @@ struct ProfileLibrary: Codable, Equatable {
         }
     }
 
+    /// Re-sync: slides the focus values of every mode's marks in the ACTIVE preset by `delta`.
+    /// Other presets are not touched (each lens or adapter can drift on its own).
+    mutating func shiftActiveFocus(by delta: Double) {
+        guard let i = profiles.firstIndex(where: { $0.id == activeID }) else { return }
+        profiles[i].map.shiftFocus(by: delta)
+        if var others = profiles[i].otherMaps {
+            for key in others.keys { others[key]?.shiftFocus(by: delta) }
+            profiles[i].otherMaps = others
+        }
+    }
+
+    /// Puts back a saved copy of a preset (Undo for Re-sync). Ignored if that preset no longer exists.
+    mutating func restoreProfile(_ saved: FocusProfile) {
+        guard let i = profiles.firstIndex(where: { $0.id == saved.id }) else { return }
+        profiles[i] = saved
+    }
+
     mutating func setActiveShallow(_ settings: ShallowFocusSettings) {
         guard let i = profiles.firstIndex(where: { $0.id == activeID }) else { return }
         var s = settings
@@ -326,14 +351,21 @@ struct ProfileLibrary: Codable, Equatable {
     }
 
     /// The profile whose focal length is closest to `mm`, if any is within `tolerance` mm.
-    func nearest(toMM mm: Int, tolerance: Int = 2) -> FocusProfile? {
-        profiles
+    /// When several presets match equally well (for example "25 mm" and "25 mm copy"), the `preferring`
+    /// preset wins if it is one of them, so automatic switching never jumps away from the preset the
+    /// user picked to a twin with the same focal length.
+    func nearest(toMM mm: Int, tolerance: Int = 2, preferring preferredID: UUID? = nil) -> FocusProfile? {
+        let candidates = profiles
             .compactMap { p -> (FocusProfile, Int)? in
                 guard let f = p.focalLengthMM else { return nil }
                 return (p, abs(f - mm))
             }
             .filter { $0.1 <= tolerance }
-            .min { $0.1 < $1.1 }?.0
+        guard let best = candidates.min(by: { $0.1 < $1.1 }) else { return nil }
+        if let id = preferredID, let mine = candidates.first(where: { $0.0.id == id }), mine.1 == best.1 {
+            return mine.0
+        }
+        return best.0
     }
 }
 
