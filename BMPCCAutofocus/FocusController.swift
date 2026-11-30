@@ -232,9 +232,10 @@ final class FocusController: ObservableObject {
         }
 
         // Settings that belong to the user flow straight into the engine. Nothing is overwritten.
-        engine.params.tau = max(smoothing, 0.01)
-        engine.params.stillTau = max(0.50, smoothing)
-        engine.params.lead = predictiveFocus ? 0.10 : 0
+        let ingestedAt = ProcessInfo.processInfo.systemUptime
+        engine.params = Self.engineParams(smoothing: smoothing, predictive: predictiveFocus,
+                                          shallow: activeProfile.shallow,
+                                          closest: activeProfile.anchorEnabled ? activeProfile.effectiveClosestFocus : nil)
         let map = focusMapForFocusing
         let slope = engine.ready ? map.slope(atInverse: engine.x) : 0.5
         let ego = (useCameraMotion && z != nil) ? m.egoForwardSpeed * engine.x * engine.x : 0
@@ -256,11 +257,127 @@ final class FocusController: ObservableObject {
             commandedFocus = driver.command
         }
         // A lost subject holds focus; it never wanders off on a stale prediction.
-        if out.state == .lost { return }
+        if out.state == .lost { record(m, ingestedAt: ingestedAt, out: out, sent: false); return }
         commandedFocus = driver.step(target: target, dt: dt, maxSpeed: maxSpeed, deadZone: deadZone)
+        var sent = false
         if abs(commandedFocus - lastSent) >= 0.0015 {
             camera.sendFocus(commandedFocus)
             lastSent = commandedFocus
+            sent = true
+        }
+        record(m, ingestedAt: ingestedAt, out: out, sent: sent)
+    }
+
+    /// The engine settings for the active lens: standard (unchanged), or Shallow Focus Mode when it is on
+    /// for this preset. Pure, so it is unit-tested.
+    static func engineParams(smoothing: Double, predictive: Bool, shallow: ShallowFocusSettings?,
+                             closest: Double?) -> EngineParams {
+        var p = EngineParams()
+        p.tau = max(smoothing, 0.01)
+        if let s = shallow, s.enabled {
+            p.stillTau = max(s.settle, smoothing)
+            p.lead = predictive ? s.predictionMs / 1000.0 : 0
+            p.fadeLeadWithMotion = s.fadePredictionWhenSlowing
+            p.maxTargetInverse = closest.flatMap { $0 > 0.05 ? 1.0 / $0 : nil }
+        } else {
+            p.stillTau = max(0.50, smoothing)
+            p.lead = predictive ? 0.10 : 0
+        }
+        return p
+    }
+
+    var shallowActive: Bool { activeProfile.shallow?.enabled == true }
+
+    func setShallow(_ settings: ShallowFocusSettings) {
+        library.setActiveShallow(settings)
+        persist()
+    }
+
+    // MARK: - Diagnostics (where the delay is)
+
+    struct Diagnostics {
+        var readingsPerSecond: Double?
+        var detectMs: Double?          // frame captured -> detection finished (Vision)
+        var handoffMs: Double?         // detection finished -> focus engine (main thread)
+        var processMs: Double?         // focus engine -> focus command handed to Bluetooth
+        var bluetoothMs: Double?       // Bluetooth write -> camera acknowledged
+        var commandIntervalMs: Double? // time between focus commands
+        var lastRecoveryMs: Double?    // last time tracking was lost: how long until it came back
+        var confidence: Double = 0
+        var distance: Double?          // measured (filtered), metres
+        var predicted: Double?         // where the prediction aims, metres
+        var speed: Double?             // metres per second, + = moving away
+        var state = "—"
+        var shallow = false
+    }
+
+    private struct Sample { var frame = 0.0; var detected = 0.0; var ingested = 0.0; var commanded: Double? }
+    private var samples: [Sample] = []
+    private var lostSince: TimeInterval?
+    private var lastRecovery: TimeInterval?
+    private var lastOut: EngineOutput?
+
+    private func record(_ m: FocusReading, ingestedAt: TimeInterval, out: EngineOutput, sent: Bool) {
+        samples.append(Sample(frame: m.time, detected: m.detectedAt, ingested: ingestedAt,
+                              commanded: sent ? ProcessInfo.processInfo.systemUptime : nil))
+        if samples.count > 90 { samples.removeFirst() }
+        lastOut = out
+        if out.state == .tracking {
+            if let since = lostSince { lastRecovery = m.time - since; lostSince = nil }
+        } else if lostSince == nil {
+            lostSince = m.time
+        }
+    }
+
+    /// Medians over the last few seconds. Only what software can measure: the lens motor and the adapter
+    /// are not visible to the app (use the lens step test for those).
+    func diagnostics() -> Diagnostics {
+        func median(_ v: [Double]) -> Double? { v.isEmpty ? nil : StabilityMonitor.median(v) * 1000 }
+        var d = Diagnostics()
+        if let first = samples.first, let last = samples.last, last.frame > first.frame, samples.count > 5 {
+            d.readingsPerSecond = Double(samples.count - 1) / (last.frame - first.frame)
+        }
+        d.detectMs = median(samples.filter { $0.detected > 0 }.map { $0.detected - $0.frame })
+        d.handoffMs = median(samples.filter { $0.detected > 0 }.map { $0.ingested - $0.detected })
+        d.processMs = median(samples.compactMap { s in s.commanded.map { $0 - s.ingested } })
+        d.bluetoothMs = median(camera.writeRoundTrips)
+        let cmds = samples.compactMap(\.commanded)
+        d.commandIntervalMs = cmds.count > 2 ? median(zip(cmds.dropFirst(), cmds).map { pair in pair.0 - pair.1 }) : nil
+        d.lastRecoveryMs = lastRecovery.map { $0 * 1000 }
+        if let o = lastOut {
+            d.confidence = o.confidence
+            d.distance = 1.0 / max(o.smoothed, 0.02)
+            d.predicted = 1.0 / max(o.target, 0.02)
+            d.speed = engine.ready ? engine.radialSpeed : nil
+            d.state = o.state.rawValue
+        }
+        d.shallow = shallowActive
+        return d
+    }
+
+    // MARK: - Lens step test (the part software cannot measure)
+
+    /// Flashes on screen at the moment each step command is sent.
+    @Published private(set) var stepFlash = false
+    @Published private(set) var stepTestRunning = false
+
+    /// Jumps the focus between two positions 3 times, 2 s apart, flashing the screen at each command.
+    /// Film the phone screen and the camera's monitor together (or screen-record the phone while the camera
+    /// records): the frames between the flash and the picture changing are the command-to-lens delay,
+    /// Bluetooth, adapter and motor included. Turns autofocus off, like any manual focus move.
+    func runLensStepTest() {
+        guard camera.state == .connected, !stepTestRunning else { return }
+        stepTestRunning = true
+        let base = min(max(commandedFocus, 0.15), 0.85)
+        let values = [base + 0.1, base - 0.1, base + 0.1, base - 0.1, base + 0.1, base]
+        for (i, v) in values.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 2.0) { [weak self] in
+                guard let self else { return }
+                self.manualFocus(v)
+                self.stepFlash = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.stepFlash = false }
+                if i == values.count - 1 { self.stepTestRunning = false }
+            }
         }
     }
 

@@ -10,7 +10,10 @@ struct CalibrationWizard: View {
     var embedded = false
     var onClose: () -> Void
 
-    private enum Step: Equatable { case check, lensTest, mark(Int), done }
+    /// `extra`: one more mark at any distance the user picks (for example to cover 2.3-2.6 m), stability-gated
+    /// like the planned ones. It does not change the plan, and existing marks stay unless one is at the same
+    /// distance (a retry).
+    private enum Step: Equatable { case check, lensTest, mark(Int), extra, done }
 
     /// Near, middle and far for the CURRENT tracking mode. Each mode has its own plan, stored
     /// separately (CalibrationPlanStore), so editing one never changes another.
@@ -22,6 +25,7 @@ struct CalibrationWizard: View {
     @State private var lensMoved: Bool?
     @State private var markMessage: String?
     @State private var askReplaceBody = false
+    @State private var extraDistance: Double = 2.6
     @State private var justMarked: Int?
 
     var body: some View {
@@ -86,6 +90,7 @@ struct CalibrationWizard: View {
         case .check: checkStep
         case .lensTest: lensTestStep
         case .mark(let i): markStep(i)
+        case .extra: extraStep
         case .done: doneStep
         }
     }
@@ -287,6 +292,37 @@ struct CalibrationWizard: View {
         }
     }
 
+    private var extraStep: some View {
+        let target = extraDistance
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("Put \(noun) \(distanceText(target)) from the camera's sensor mark. Use a tape measure.")
+                .font(.subheadline)
+            TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                readingCard(target: target)
+            }
+            Text("Focus by eye with focus peaking, then confirm. Your other marks are not changed.")
+                .font(.footnote).foregroundStyle(.secondary)
+            focusControls
+            TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                let reading = controller.calibrationReading()
+                Button {
+                    switch controller.markSharp(focus: focus, confirmed: target, requireSteady: true) {
+                    case .recorded: markMessage = nil; go(.done)
+                    case .rejected(let why): markMessage = why + " Then tap again."
+                    }
+                } label: {
+                    Text("Confirm: subject is at \(distanceText(target)), mark sharp").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!reading.isGood)
+            }
+            if let markMessage {
+                Label(markMessage, systemImage: "hand.raised.fill").font(.footnote).foregroundStyle(.orange)
+            }
+            Button("Back") { markMessage = nil; go(.done) }.font(.callout)
+        }
+    }
+
     private var doneStep: some View {
         let points = controller.focusMap.points
         return VStack(alignment: .leading, spacing: 10) {
@@ -322,6 +358,17 @@ struct CalibrationWizard: View {
                 Text("Test it: turn on autofocus, then walk towards and away from the camera.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
+            // More reference points: for example 2.3 and 2.6 m if you film further than the far mark.
+            Stepper(value: $extraDistance, in: CalibrationPlan.limits, step: extraDistance < 1 ? 0.02 : 0.1) {
+                HStack {
+                    Text("Add a mark at")
+                    Spacer()
+                    Text(distanceText(extraDistance)).monospacedDigit().bold()
+                }
+            }
+            .font(.footnote)
+            Button("Add this mark") { markMessage = nil; go(.extra) }
+                .buttonStyle(.bordered)
             HStack {
                 Button("Add or redo marks") { go(.mark(0)) }
                 Spacer()
@@ -368,7 +415,7 @@ struct CalibrationWizard: View {
         case .check: return 1
         case .lensTest: return 2
         case .mark(let i): return 3 + i
-        case .done: return stepCount
+        case .extra, .done: return stepCount
         }
     }
 
@@ -377,6 +424,7 @@ struct CalibrationWizard: View {
         case .check: return "Check your setup"
         case .lensTest: return "Test the lens"
         case .mark(let i): return "\(CalibrationPlan.labels[i]) mark: \(distanceText(targets[i]))"
+        case .extra: return "Extra mark: \(distanceText(extraDistance))"
         case .done: return "All done"
         }
     }

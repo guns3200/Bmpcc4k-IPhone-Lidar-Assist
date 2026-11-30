@@ -752,3 +752,65 @@ final class OffsetShiftTests: XCTestCase {
         XCTAssertEqual(object[1], 0.52, accuracy: 1e-9)
     }
 }
+
+// MARK: - Shallow Focus Mode
+
+final class ShallowFocusTests: XCTestCase {
+    func testStandardModeIsUnchanged() {
+        let p = FocusController.engineParams(smoothing: 0.15, predictive: true, shallow: nil, closest: 0.28)
+        XCTAssertEqual(p.tau, 0.15, accuracy: 1e-12)
+        XCTAssertEqual(p.stillTau, 0.50, accuracy: 1e-12)
+        XCTAssertEqual(p.lead, 0.10, accuracy: 1e-12)
+        XCTAssertFalse(p.fadeLeadWithMotion)
+        XCTAssertNil(p.maxTargetInverse)
+        var off = ShallowFocusSettings(); off.enabled = false            // saved but switched off = standard
+        XCTAssertEqual(FocusController.engineParams(smoothing: 0.15, predictive: true, shallow: off, closest: 0.28), p)
+    }
+
+    func testShallowModeAppliesItsSettings() {
+        let s = ShallowFocusSettings(enabled: true, settle: 0.30, predictionMs: 150, fadePredictionWhenSlowing: true)
+        let p = FocusController.engineParams(smoothing: 0.15, predictive: true, shallow: s, closest: 0.28)
+        XCTAssertEqual(p.stillTau, 0.30, accuracy: 1e-12)
+        XCTAssertEqual(p.lead, 0.15, accuracy: 1e-12)
+        XCTAssertTrue(p.fadeLeadWithMotion)
+        XCTAssertEqual(p.maxTargetInverse!, 1 / 0.28, accuracy: 1e-9)
+        XCTAssertEqual(FocusController.engineParams(smoothing: 0.15, predictive: false, shallow: s, closest: nil).lead, 0)
+        XCTAssertEqual(FocusController.engineParams(smoothing: 0.40, predictive: true, shallow: s, closest: nil).stillTau,
+                       0.40, accuracy: 1e-12)                            // never calmer than the user's own smoothing
+    }
+
+    func testSettingsAreSavedPerLensAndOldPresetsDecode() throws {
+        var lib = ProfileLibrary()
+        let first = lib.activeID
+        lib.setActiveShallow(ShallowFocusSettings(enabled: true, settle: 0.05, predictionMs: 900))
+        XCTAssertEqual(lib.active.shallow!.settle, ShallowFocusSettings.settleRange.lowerBound)   // clamped
+        XCTAssertEqual(lib.active.shallow!.predictionMs, 250)                                       // clamped
+        lib.add(name: "Sigma 18-35 @ 25", focalLengthMM: 25)
+        XCTAssertNil(lib.active.shallow)                                                            // new lens: off
+        XCTAssertEqual(lib.profiles.first { $0.id == first }!.shallow?.enabled, true)               // first lens kept
+        let back = try JSONDecoder().decode(ProfileLibrary.self, from: JSONEncoder().encode(lib))
+        XCTAssertEqual(back, lib)
+        let old = #"{"id":"\#(UUID().uuidString)","name":"Old","map":{"points":[]}}"#
+        XCTAssertNil(try JSONDecoder().decode(FocusProfile.self, from: Data(old.utf8)).shallow)
+    }
+
+    func testPredictionFadesWhenTheSubjectStops() {
+        var p = EngineParams(); p.tau = 0.15; p.stillTau = 0.30; p.lead = 0.15; p.fadeLeadWithMotion = true
+        var e = FocusEngine(params: p)
+        var t = 0.0
+        for i in 0..<60 { t += 0.05; e.update(time: t, z: 0.4 + 0.02 * Double(i), confidence: 0.95, slope: 0.5) }
+        let moving = e.output(t)!
+        XCTAssertGreaterThan(moving.target, moving.smoothed)               // still predicts while moving
+        for _ in 0..<80 { t += 0.05; e.update(time: t, z: 1.6, confidence: 0.95, slope: 0.5) }
+        let stopped = e.output(t)!
+        XCTAssertEqual(stopped.target, stopped.smoothed, accuracy: 0.01)   // no lead once still
+    }
+
+    func testPredictionNeverAimsPastTheLensLimit() {
+        var p = EngineParams(); p.lead = 0.25; p.leadCap = 0.5; p.maxTargetInverse = 1 / 0.9
+        var e = FocusEngine(params: p)
+        var t = 0.0
+        for i in 0..<60 { t += 0.05; e.update(time: t, z: 0.5 + 0.01 * Double(i), confidence: 0.95, slope: 0.5) }
+        XCTAssertLessThanOrEqual(e.output(t)!.target, max(1 / 0.9, e.x) + 1e-12)
+    }
+}

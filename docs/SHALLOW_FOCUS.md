@@ -1,0 +1,141 @@
+# Shallow Focus Mode: implementation report
+
+Status: **written and unit-tested in code, not yet compiled or tested on the camera.**
+
+## 0. Hardware (corrected 29 Nov 2026)
+
+| | Profile 1 | Profile 2 |
+|---|---|---|
+| Lens | Panasonic Lumix G Vario 7-14mm f/4 | Sigma 18-35mm f/1.8 DC HSM Art (Canon EF) |
+| Mount | native Micro Four Thirds, direct on the BMPCC 4K | EF, Metabones 0.71x Speed Booster Ultra to MFT |
+| Maximum aperture | f/4 | f/1.8 physical (the camera may show about f/1.3 with the booster) |
+| Closest focus | 25 cm (verified on the rig) | 28 cm published (enter it; not verified on the rig) |
+| Focus mode | **standard** (verified in field tests) | **Shallow Focus Mode, primary target f/2.0** |
+| Stress test | none needed | **f/1.8 wide open**; f/1.4 is not physically possible on this lens |
+| Comparison apertures | f/4, f/5.6 | f/2.8, f/4 |
+
+Each lens preset keeps fully separate calibration marks, closest focus, Shallow Focus settings and focus response.
+Shallow Focus Mode is off by default and has never been switched on for the Panasonic presets.
+
+**Which "f/2.0"?** With a Speed Booster the BMPCC may display the boosted f-number (lens f-number x 0.71).
+The field clip labelled "Sigma 25 mm f/1.4" was therefore probably shot at **lens f/2.0** (shown as about f/1.4).
+This report treats "f/2.0" as the lens setting (the harder case), and also gives lens f/2.8, which is what a camera
+display of f/2.0 would correspond to. Please confirm which one you mean.
+
+## 1. Audit: the autofocus pipeline and where delay comes from
+
+| Stage | Where | Delay | Measurable by the app? |
+|---|---|---|---|
+| Frame capture | ARKit, 60 fps | up to 17 ms | yes (frame timestamp) |
+| Waiting for a detection frame | `DepthTracker.session(_:didUpdate:)`: Vision runs every 3rd frame (every 6th when the phone is hot) | 0-50 ms (0-100 ms hot) | yes (readings per second) |
+| Detection | Vision face/pose request + size-to-distance | typically 10-30 ms | **yes: "Frame to detection"** |
+| Hand-off to the main thread | `DispatchQueue.main.async` | ~1-5 ms | **yes: "Detection to engine"** |
+| Filtering (smoothing) | `FocusEngine` | the largest software delay: standard mode settles over 0.15-0.50 s | yes (indirectly: speed, predicted distance) |
+| Engine to command | `FocusController.ingestEngine` + `FocusDriver` | < 1 ms | **yes: "Engine to command"** |
+| Bluetooth | `BMDCamera.flush`, write-with-response, one write in flight, newer values coalesce | one round trip, often 15-50 ms | **yes: "Bluetooth write to camera ack"** |
+| Camera to adapter to lens | BMPCC passes Lens/Focus to the Metabones adapter (Sigma only) | unknown | **no**: lens step test |
+| Lens motor | Sigma HSM / Panasonic stepping motor | unknown | **no**: lens step test |
+
+Field evidence (Sigma at 25 mm, probably lens f/2.0): footage sharp whenever the subject stopped (including 0.9 m),
+soft while walking. That points at delay, not at calibration.
+
+## 2. What Shallow Focus Mode changes (and what it does not)
+
+Per lens preset (`FocusProfile.shallow`, optional, so older presets decode unchanged; off by default):
+
+- **Settle** (`stillTau`, default 0.30 s, range 0.20-0.50; standard 0.50 s): the time constant the filter relaxes to
+  when the subject looks still. Lower reacts sooner when they start moving.
+- **Prediction** (`lead`, default 150 ms, range 0-250; standard 100 ms): aims ahead along the measured velocity, only
+  while tracking confidence is high, capped at 15 % of the distance, off when tracking is lost or the subject is
+  outside the calibrated range (unchanged rules).
+- **Prediction fades as the subject slows** (`fadeLeadWithMotion`, default on): lead x (1 - stillness), so a
+  sudden stop does not carry focus past the subject.
+- **Clamped to the lens's limit** (`maxTargetInverse`): prediction never aims nearer than the preset's closest focus.
+
+Standard mode keeps exactly the same settings as before (`FocusController.engineParams`, unit-tested).
+
+## 3. Simulation results (SIMULATION ONLY)
+
+Model: depth of field in diopters, half DOF = N_eff c / f_eff^2, c = 0.015 mm; Sigma at 25 mm with the 0.71x booster
+(f_eff 17.75 mm, N_eff = 0.71 N); Panasonic at 14 mm native. "In DOF" = lens focused within the depth of field of the
+subject's true distance. Calibration marks 0.9 / 1.2 / 1.5 / 2.0 / 2.6 m. Smoothing 0.15 s, max speed 2.0/s, dead
+zone 0.004. 10 seeds per scenario. Reproducible with `PYTHONHASHSEED=0`. Full output: `docs/SHALLOW_FOCUS_SIM.txt`.
+
+Overall, 120 ms command delay (in DOF / in DOF while moving / stop overshoot):
+
+| Configuration | Standard | Shallow default |
+|---|---|---|
+| **Sigma, lens f/2.0 (PRIMARY)** | 80 % / 48 % / 8.7 cm | **85 % / 63 % / 8.9 cm** |
+| Sigma, lens f/1.8 wide open (stress) | 77 % / 44 % | 82 % / 57 % |
+| Sigma, lens f/2.8 (= display f/2.0?) | 89 % / 66 % | 93 % / 79 % |
+| Panasonic 14 mm f/4, native | 99.6 % / 98.8 % | not needed |
+
+Per test, Sigma lens f/2.0 (in DOF / while moving):
+
+| Test | Standard | Shallow default |
+|---|---|---|
+| A. still, 1.5 m | 100 % | 99.7 % (about 1.6x more small corrections) |
+| E. still, 0.9 m | 95 % | 96 % |
+| B. slow walk toward, 1.5 to 0.9 m | 84 % / 73 % | 91 % / 82 % |
+| B. walk toward, 2.6 to 0.9 m (about 1 m/s) | 58 % / 20 % | 69 % / 31 % |
+| C. walk away, 0.9 to 2.6 m | 86 % / 70 % | 89 % / 76 % |
+| D. sudden stop at 1.1 m | 67 % / 34 %, overshoot 8.7 cm | 77 % / 55 %, overshoot 8.9 cm |
+| G. face blocked for 0.6 s | 68 % / 45 % | 77 % / 69 % |
+
+Findings:
+- **Faster settling is what helps.** More prediction alone (100 to 200 ms) changed little and raised stop overshoot
+  (8.7 to 11.8 cm). So the 150 ms default works together with faster settling and the motion fade.
+- **Cost: more small lens corrections on a still subject** (hunt path 0.037 to 0.059 focus units over 8 s). Whether
+  that shows on the BMPCC has to be checked; the Response slider trades it back.
+- **The ceiling is delay, not noise.** With perfect distance readings, a ~1 m/s walk toward the camera at lens f/2.0
+  is still in focus only 53 % (standard) / 69 % (shallow) of the time while moving.
+- **The Panasonic at f/4 does not need Shallow Focus Mode**: its depth of field is about 4.5x deeper (in diopters)
+  than the Sigma's at f/2.0, which matches the field tests.
+- A 200 ms adapter delay costs a further 3-9 points on the Sigma.
+
+## 4. Calibration coverage
+
+The guided calibration's last screen now has **"Add a mark at"** (any distance, default 2.6 m) with the same
+steadiness gate. It adds a mark without touching the others (one within 3 % of the same distance replaces that one).
+Suggested for the Sigma presets: 0.9, 1.5, 2.3, 2.6 m. Nothing is added automatically. Panasonic marks are separate.
+
+## 5. Diagnostics
+
+Calibrate → Diagnostics (collapsed by default) shows:
+- mode, tracking confidence, measured and predicted distance, subject speed;
+- readings per second, frame to detection, detection to engine, engine to command;
+- Bluetooth round trip, time between commands, and the last recovery time after losing the subject.
+
+All are medians of real timestamps (`ARFrame.timestamp` and `ProcessInfo.systemUptime`, the same clock).
+
+**Lens step test** (for what the app cannot see): it moves focus 6 times, 2 s apart, and flashes a box at each
+command. Record the phone screen and the BMPCC together with a clap. The frames from flash to picture change are the
+Bluetooth, adapter and motor delay. Run it once per lens: the Sigma goes through the adapter, the Panasonic does not.
+
+## 6. Test plan on the camera
+
+**Sigma 18-35 + Metabones (Shallow Focus Mode):**
+- Primary at lens **f/2.0**, then **f/1.8** (stress), then f/2.8 and f/4 (comparison only).
+- Run Standard, then Shallow, with the same moves.
+- Note eye sharpness, time to sharp after stopping, and any pulsing on a still subject.
+- Moves:
+  - A: still at 1.5 m
+  - B: walk toward from 1.5 m
+  - C: walk away from close
+  - D: walk toward and stop suddenly
+  - E: still at 0.9 m
+  - F: at 2.3-2.6 m
+  - G: face briefly blocked
+
+**Panasonic 7-14 f/4 (standard mode, regression check only):**
+- A and B at f/4, to confirm nothing changed.
+
+Record camera + phone with a clap. Run the lens step test once on each lens.
+
+## 7. Known limitations
+
+- Not compiled, not run on the camera. Simulation is a model with assumed noise and delays, and a 25 mm focal length;
+  at 35 mm the Sigma's depth of field is about half as deep, so expect lower numbers there.
+- Acceleration is not modelled explicitly; stops are handled by the motion fade.
+- The adapter and lens motor delay can only be measured with the step test.
+- The prompt mentions TypeScript; this app is Swift, so type safety is the Swift compiler's.

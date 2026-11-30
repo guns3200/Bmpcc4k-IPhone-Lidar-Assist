@@ -185,6 +185,23 @@ extension FocusMap {
 
 /// One lens setup (for example "Sigma 18-35 at 24 mm") and its calibration.
 /// Zoom lenses need one profile per focal length you use, because the focus map shifts as you zoom.
+/// Per-lens Shallow Focus Mode: faster settling and conservative prediction for shallow depth of field.
+/// Intended for the Sigma 18-35 f/1.8 + Metabones 0.71x at f/2.0; off (standard mode) for the Panasonic 7-14 f/4.
+/// Defaults chosen in simulation (tools/simulation/shallowsim.py); see docs/SHALLOW_FOCUS.md.
+struct ShallowFocusSettings: Codable, Equatable {
+    var enabled = false
+    /// Seconds the focus takes to settle on a still subject. Standard mode uses 0.50. Lower = faster to
+    /// follow movement, but more small corrections on a still subject.
+    var settle = 0.30
+    /// How far ahead to aim at a moving subject, in milliseconds (standard mode: 100).
+    var predictionMs = 150.0
+    /// Prediction shrinks as the subject slows, so a sudden stop does not overshoot.
+    var fadePredictionWhenSlowing = true
+
+    static let settleRange: ClosedRange<Double> = 0.20...0.50
+    static let predictionRange: ClosedRange<Double> = 0...250
+}
+
 struct FocusProfile: Codable, Equatable, Identifiable {
     var id = UUID()
     var name: String
@@ -196,6 +213,8 @@ struct FocusProfile: Codable, Equatable, Identifiable {
     var closestFocusM: Double? = nil
     /// Whether to use that closest focus as a fixed point at the near end of every mode's curve.
     var useClosestAnchor: Bool? = nil
+    /// Shallow Focus Mode for this lens (optional, so older saved presets decode unchanged; nil = off).
+    var shallow: ShallowFocusSettings? = nil
 
     /// Known closest focus: the saved value, or 25 cm for the Panasonic 7-14mm presets (its published
     /// minimum focus distance, the same at every focal length).
@@ -260,6 +279,14 @@ struct ProfileLibrary: Codable, Equatable {
                 profiles[i].otherMaps = others
             }
         }
+    }
+
+    mutating func setActiveShallow(_ settings: ShallowFocusSettings) {
+        guard let i = profiles.firstIndex(where: { $0.id == activeID }) else { return }
+        var s = settings
+        s.settle = min(max(s.settle, ShallowFocusSettings.settleRange.lowerBound), ShallowFocusSettings.settleRange.upperBound)
+        s.predictionMs = min(max(s.predictionMs, 0), ShallowFocusSettings.predictionRange.upperBound)
+        profiles[i].shallow = s
     }
 
     mutating func renameActive(_ name: String) {

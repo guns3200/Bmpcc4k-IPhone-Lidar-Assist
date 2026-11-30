@@ -86,6 +86,20 @@ replaced. The 20 cm offset is applied exactly as before.
   walk, untested on a real rig.**
 - **Cross-signal fusion** is limited to: size distance (confidence-weighted) + face->body ratio
   bridge + optional ARKit ego-motion. There is no second independent depth signal on an iPhone 14.
+- **Hardware correction (29 Nov)**: Profile 1 = Panasonic 7-14 f/4, native MFT, no booster, standard mode.
+  Profile 2 = Sigma 18-35 f/1.8 Art (EF) + Metabones 0.71x, Shallow Focus primary f/2.0, stress f/1.8 (f/1.4 is
+  impossible on this lens). The sim's former "f/1.4 stress" case was replaced by f/1.8, a lens-f/2.8 case added (what a
+  boosted "f/2.0" display would mean), and a Panasonic f/4 check (99.6 % in DOF, Shallow not needed). The app's Shallow
+  Focus help text now names the Sigma and says to leave it off for the Panasonic. OPEN: whether "f/2.0" is the lens
+  ring or the camera's boosted display; the "f/1.4" field clip was probably lens f/2.0.
+- **Shallow Focus Mode (master prompt, f/2.0 primary)**: see docs/SHALLOW_FOCUS.md. Per-preset
+  `FocusProfile.shallow` (settle 0.30 s, prediction 150 ms, prediction fades as the subject slows, clamped to closest
+  focus); `FocusController.engineParams` keeps standard mode identical. Diagnostics section (real timestamps) and a
+  lens step test. Guided calibration "Add a mark at" any distance. Simulation: faster settling is what helps; more
+  prediction alone does not. Field motivation: Sigma 25 mm f/1.4 clip sharp when still, soft while walking. Not compiled.
+- **Object mode field test (product, 30-48 cm, Panasonic 7-14mm @ 14)**: user reports it "looks really good"
+  (judged by eye on the camera, no clip). All three offered modes (Face, Body, Object) are now field-tested on the
+  Panasonic. Remaining: Sigma 18-35 via Metabones (narrow depth of field), optional voice "quiet / guided" switch.
 - **Offset correction made safe**: user's phone is on the hot shoe directly above the sensor (3 in up, 3 in right), so
   the true axial offset is about 0-3 cm, not the saved 20 cm. Changing `offsetCm` now shifts every saved mark (all
   presets, all modes) by the same delta (`ProfileLibrary.shiftAllMarks`), which keeps focus identical for the same

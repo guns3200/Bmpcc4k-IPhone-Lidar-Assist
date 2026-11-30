@@ -222,6 +222,97 @@ struct BodyLearningPanel: View {
     }
 }
 
+/// Shallow Focus Mode for the active lens preset (primary target f/2.0). Saved with the preset.
+struct ShallowFocusSection: View {
+    @ObservedObject var controller: FocusController
+    @State private var showAdvanced = false
+
+    private var settings: ShallowFocusSettings { controller.activeProfile.shallow ?? ShallowFocusSettings() }
+    private func update(_ change: (inout ShallowFocusSettings) -> Void) {
+        var s = settings
+        change(&s)
+        controller.setShallow(s)
+    }
+
+    var body: some View {
+        Section {
+            Toggle("Shallow focus mode", isOn: Binding(get: { settings.enabled }, set: { on in update { $0.enabled = on } }))
+            if settings.enabled {
+                VStack(alignment: .leading) {
+                    Text(String(format: "Response: settles in %.2f s", settings.settle))
+                    Slider(value: Binding(get: { settings.settle }, set: { v in update { $0.settle = v } }),
+                           in: ShallowFocusSettings.settleRange, step: 0.05)
+                    Text("Lower follows movement sooner but makes more small corrections on a still subject. Standard mode: 0.50 s.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading) {
+                    Text(String(format: "Prediction: %.0f ms ahead", settings.predictionMs))
+                    Slider(value: Binding(get: { settings.predictionMs }, set: { v in update { $0.predictionMs = v } }),
+                           in: ShallowFocusSettings.predictionRange, step: 10)
+                    Text("Only while tracking is confident; clamped to the lens's closest focus. Needs Anticipate movement on.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                DisclosureGroup("Advanced", isExpanded: $showAdvanced) {
+                    Toggle("Fade prediction as the subject slows",
+                           isOn: Binding(get: { settings.fadePredictionWhenSlowing }, set: { on in update { $0.fadePredictionWhenSlowing = on } }))
+                    Button("Restore shallow focus defaults") { update { $0 = ShallowFocusSettings(enabled: true) } }
+                }
+            }
+        } header: {
+            Text("Shallow focus: \(controller.activeProfile.name)")
+        } footer: {
+            Text("For fast lenses at shallow depth of field: designed for the Sigma 18-35 f/1.8 on the Metabones Speed Booster at f/2.0 (f/1.8 wide open as a stress test). The Panasonic 7-14 f/4 has deep focus: leave this off and use standard mode. The app does not change the aperture. Each lens preset keeps its own setting. In simulation it kept a walking subject in focus noticeably more often than standard mode, at the cost of more small lens corrections when still; not yet verified on the camera.")
+        }
+    }
+}
+
+/// Where the focus delay comes from, measured live. Only software-visible delays: the adapter and lens motor
+/// are measured with the lens step test.
+struct DiagnosticsSection: View {
+    @ObservedObject var controller: FocusController
+    @ObservedObject var camera: BMDCamera
+    @State private var open = false
+
+    private func ms(_ v: Double?) -> String { v.map { String(format: "%.0f ms", $0) } ?? "—" }
+    private func m(_ v: Double?) -> String { v.map { String(format: "%.2f m", $0) } ?? "—" }
+
+    var body: some View {
+        Section {
+            DisclosureGroup("Diagnostics", isExpanded: $open) {
+                TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                    let d = controller.diagnostics()
+                    VStack(alignment: .leading, spacing: 4) {
+                        LabeledContent("Mode", value: (d.shallow ? "Shallow focus" : "Standard") + " · " + d.state)
+                        LabeledContent("Tracking confidence", value: String(format: "%.0f %%", d.confidence * 100))
+                        LabeledContent("Measured distance", value: m(d.distance))
+                        LabeledContent("Predicted distance", value: m(d.predicted))
+                        LabeledContent("Subject speed", value: d.speed.map { String(format: "%+.2f m/s", $0) } ?? "—")
+                        Divider()
+                        LabeledContent("Readings per second", value: d.readingsPerSecond.map { String(format: "%.1f", $0) } ?? "—")
+                        LabeledContent("Frame to detection", value: ms(d.detectMs))
+                        LabeledContent("Detection to engine", value: ms(d.handoffMs))
+                        LabeledContent("Engine to command", value: ms(d.processMs))
+                        LabeledContent("Bluetooth write to camera ack", value: ms(d.bluetoothMs))
+                        LabeledContent("Time between commands", value: ms(d.commandIntervalMs))
+                        LabeledContent("Last recovery after losing the subject", value: ms(d.lastRecoveryMs))
+                    }
+                    .font(.footnote)
+                }
+                Text("Not measurable by the app: the adapter passing the command to the lens, and the lens motor moving. Use the step test for those.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button(controller.stepTestRunning ? "Step test running…" : "Run lens step test") { controller.runLensStepTest() }
+                    .disabled(camera.state != .connected || controller.stepTestRunning)
+                Rectangle()
+                    .fill(controller.stepFlash ? Color.white : Color.secondary.opacity(0.2))
+                    .frame(height: 44)
+                    .overlay(Text(controller.stepFlash ? "COMMAND SENT" : "flashes when each command is sent").font(.caption).foregroundStyle(.black))
+                Text("How to read it: record the phone screen and the BMPCC at the same time (clap once in view of both). The test moves focus 6 times, 2 s apart, flashing this box at each command. In the footage, count frames from each flash to the picture changing on the camera: that is Bluetooth + adapter + lens motor. Autofocus turns off during the test.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
 /// Reports a view's height up to SidePanel. (Outside SidePanel because generic types cannot hold static stored properties.)
 private struct PanelHeightKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
@@ -334,7 +425,7 @@ struct TopBar: View {
                 Spacer(minLength: 4)
                 Text(controller.estimateText).monospacedDigit().font(.headline).fixedSize()
                 if controller.distance != nil {
-                    Text("\(tracker.hasLiDAR ? "measured" : "est.") \(EstimateFormat.reliability(controller.confidence)) · \(controller.trend.label)")
+                    Text("\(tracker.hasLiDAR ? "measured" : "est.") \(EstimateFormat.reliability(controller.confidence)) · \(controller.trend.label)\(controller.shallowActive ? " · shallow" : "")")
                         .font(.caption2).foregroundStyle(.secondary).lineLimit(1).fixedSize()
                 }
             }
@@ -354,7 +445,7 @@ struct TopBar: View {
                 VStack(alignment: .trailing, spacing: 0) {
                     Text(controller.estimateText).monospacedDigit().font(.title3.bold())
                     if controller.distance != nil {
-                        Text("\(tracker.hasLiDAR ? "measured" : "estimate"), \(EstimateFormat.reliability(controller.confidence)) · \(controller.trend.label)")
+                        Text("\(tracker.hasLiDAR ? "measured" : "estimate"), \(EstimateFormat.reliability(controller.confidence)) · \(controller.trend.label)\(controller.shallowActive ? " · shallow focus" : "")")
                             .font(.caption2).foregroundStyle(.secondary)
                     }
                 }
@@ -724,6 +815,9 @@ struct CalibrationSheet: View {
                     Text("Feeds the phone's own forward movement into the prediction. Untested on a real rig; leave off on a tripod.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
+
+                ShallowFocusSection(controller: controller)
+                DiagnosticsSection(controller: controller, camera: camera)
             }
             .navigationTitle("Calibrate")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }

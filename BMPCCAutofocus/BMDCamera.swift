@@ -27,6 +27,11 @@ final class BMDCamera: NSObject, ObservableObject {
     @Published private(set) var reportedLensType: String?
     @Published private(set) var reportedLensDistance: String?
     @Published private(set) var lastError: String?
+    /// Diagnostics (not published, so they never redraw the UI): Bluetooth write round trips, seconds,
+    /// from handing a focus packet to CoreBluetooth to the camera's acknowledgement. Last 30.
+    private(set) var writeRoundTrips: [Double] = []
+    private(set) var writesSent = 0
+    private var writeStartedUptime: TimeInterval = 0
 
     private lazy var central = CBCentralManager(delegate: self, queue: .main)
     private var known: [UUID: CBPeripheral] = [:]
@@ -122,6 +127,8 @@ final class BMDCamera: NSObject, ObservableObject {
         pendingFocus = nil
         writeInFlight = true
         writeStarted = Date()
+        writeStartedUptime = ProcessInfo.processInfo.systemUptime
+        writesSent += 1
         p.writeValue(BMDProtocol.focusPacket(v), for: c, type: .withResponse)
     }
 }
@@ -203,6 +210,10 @@ extension BMDCamera: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
         writeInFlight = false
         if let error { lastError = error.localizedDescription }
+        if writeStartedUptime > 0 {
+            writeRoundTrips.append(ProcessInfo.processInfo.systemUptime - writeStartedUptime)
+            if writeRoundTrips.count > 30 { writeRoundTrips.removeFirst() }
+        }
         flush()
     }
 }

@@ -73,6 +73,8 @@ struct FocusReading {
     /// Solo Body calibration only: the face estimate (metres, before offset) of the SAME person, measured
     /// in the same frame as the body. nil otherwise.
     var pairedFaceDistance: Double? = nil
+    /// Diagnostics: system uptime when detection finished (same clock as `time`, the frame timestamp).
+    var detectedAt: TimeInterval = 0
 }
 
 /// Measures the distance to your subject and follows it.
@@ -316,7 +318,8 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
                                   confidence: distance == nil ? 0 : min(max(outcome.confidence, 0), 1),
                                   time: timestamp, viaBody: outcome.viaBody,
                                   egoForwardSpeed: egoSpeed, lost: lost,
-                                  pairedFaceDistance: outcome.pairedFace.map(Double.init))
+                                  pairedFaceDistance: outcome.pairedFace.map(Double.init),
+                                  detectedAt: ProcessInfo.processInfo.systemUptime)
 
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }

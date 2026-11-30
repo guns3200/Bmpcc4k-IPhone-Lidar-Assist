@@ -27,6 +27,11 @@ struct EngineParams: Equatable {
     var stale: Double = 0.25          // prediction fades out as the last reading ages past 0.1 s + this
     var lostAfter: Double = 1.5       // seconds without readings before the subject counts as lost
     var minConfidence: Double = 0.30  // readings below this confidence are ignored
+    /// Shallow Focus Mode only: prediction shrinks as the subject slows (lead x (1 - stillness)), so a
+    /// sudden stop does not carry focus past the subject. Off in standard mode, which is unchanged.
+    var fadeLeadWithMotion: Bool = false
+    /// Optional nearest distance the prediction may aim at, in diopters (the lens's closest focus).
+    var maxTargetInverse: Double? = nil
 }
 
 // MARK: - Engine
@@ -169,9 +174,12 @@ struct FocusEngine {
         let fresh = clamped(1.0 - (age - 0.1) / max(p.stale, 1e-3), 0, 1)
         var cf = clamped((confidence - 0.35) / 0.35, 0, 1)
         if outliers > 0 || state == .lost || !predictionEnabled { cf = 0 }
-        let lead = p.lead * fresh * cf
+        var lead = p.lead * fresh * cf
+        if p.fadeLeadWithMotion { lead *= (1.0 - lastStillness) }
         let dx = clamped(v * lead, -p.leadCap * x, p.leadCap * x)
-        return EngineOutput(smoothed: x, target: max(x + dx, 0.02), confidence: confidence, state: state)
+        var target = max(x + dx, 0.02)
+        if let limit = p.maxTargetInverse, limit > 0 { target = min(target, max(limit, x)) }   // never predict past the lens's limit
+        return EngineOutput(smoothed: x, target: target, confidence: confidence, state: state)
     }
 
     // MARK: Motion classification (display and diagnostics only; does not drive focus directly)

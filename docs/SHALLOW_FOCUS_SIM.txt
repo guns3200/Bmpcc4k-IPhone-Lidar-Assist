@@ -1,0 +1,104 @@
+# SIMULATION ONLY. Regenerate (reproducible): cd tools/simulation && PYTHONHASHSEED=0 python3 shallowsim.py && PYTHONHASHSEED=0 python3 shallow_report.py
+
+=== Sigma 25 mm, lens f/2.0 PRIMARY, command+adapter delay 120 ms (lens lag 100 ms) ===
+candidate                                 in DOF  moving hunt(still) stop overshoot
+STANDARD (shipped)                         79.8%   48.3%      0.0368         8.7 cm
+fast settle (stillTau .30)                 84.8%   61.4%      0.0706         8.1 cm
+fast settle .20                            87.0%   67.9%      0.1245         7.7 cm
+lead .15                                   78.9%   50.0%      0.0365        10.2 cm
+lead .20                                   78.7%   50.7%      0.0380        11.8 cm
+settle .30 + lead .15                      84.8%   63.3%      0.0752         9.3 cm
+settle .30 + lead .15 + gate               85.4%   62.6%      0.0592         8.9 cm
+settle .25 + lead .18 + gate               86.1%   67.2%      0.0772         9.6 cm
+settle .30 + lead .20 + gate               85.6%   64.2%      0.0599        10.3 cm
+settle .25 + lead .15 + gate v0 .015       87.0%   68.6%      0.0803         9.0 cm
+
+=== Sigma 25 mm, lens f/2.0 PRIMARY, command+adapter delay 200 ms (lens lag 100 ms) ===
+candidate                                 in DOF  moving hunt(still) stop overshoot
+STANDARD (shipped)                         78.0%   42.8%      0.0362         8.7 cm
+fast settle (stillTau .30)                 82.2%   52.7%      0.0702         8.1 cm
+fast settle .20                            84.0%   58.0%      0.1249         7.7 cm
+lead .15                                   77.0%   43.9%      0.0362        10.2 cm
+lead .20                                   76.7%   44.2%      0.0373        11.8 cm
+settle .30 + lead .15                      81.8%   53.5%      0.0752         9.3 cm
+settle .30 + lead .15 + gate               82.6%   53.3%      0.0593         8.9 cm
+settle .25 + lead .18 + gate               83.1%   57.0%      0.0775         9.6 cm
+settle .30 + lead .20 + gate               82.6%   54.2%      0.0601        10.3 cm
+settle .25 + lead .15 + gate v0 .015       83.9%   58.3%      0.0804         9.0 cm
+
+=== Sigma 25 mm, lens f/1.8 wide open (stress test), command+adapter delay 120 ms (lens lag 100 ms) ===
+candidate                                 in DOF  moving hunt(still) stop overshoot
+STANDARD (shipped)                         77.1%   44.2%      0.0368         8.7 cm
+fast settle (stillTau .30)                 81.4%   55.3%      0.0706         8.1 cm
+fast settle .20                            84.2%   62.7%      0.1245         7.7 cm
+lead .15                                   75.9%   44.8%      0.0365        10.2 cm
+lead .20                                   75.8%   45.9%      0.0380        11.8 cm
+settle .30 + lead .15                      81.4%   58.2%      0.0752         9.3 cm
+settle .30 + lead .15 + gate               81.9%   56.7%      0.0592         8.9 cm
+settle .25 + lead .18 + gate               83.3%   61.8%      0.0772         9.6 cm
+settle .30 + lead .20 + gate               81.7%   57.2%      0.0599        10.3 cm
+settle .25 + lead .15 + gate v0 .015       84.2%   63.8%      0.0803         9.0 cm
+
+=== Sigma 25 mm, lens f/1.8 wide open (stress test), command+adapter delay 200 ms (lens lag 100 ms) ===
+candidate                                 in DOF  moving hunt(still) stop overshoot
+STANDARD (shipped)                         75.2%   38.3%      0.0362         8.7 cm
+fast settle (stillTau .30)                 79.3%   48.5%      0.0702         8.1 cm
+fast settle .20                            81.5%   53.6%      0.1249         7.7 cm
+lead .15                                   74.0%   39.3%      0.0362        10.2 cm
+lead .20                                   73.9%   39.7%      0.0373        11.8 cm
+settle .30 + lead .15                      78.8%   49.6%      0.0752         9.3 cm
+settle .30 + lead .15 + gate               79.6%   49.1%      0.0593         8.9 cm
+settle .25 + lead .18 + gate               80.5%   52.4%      0.0775         9.6 cm
+settle .30 + lead .20 + gate               79.2%   49.0%      0.0601        10.3 cm
+settle .25 + lead .15 + gate v0 .015       81.3%   54.1%      0.0804         9.0 cm
+
+=== Sigma 25 mm, lens f/2.8 (= camera may display f/2.0 with the booster), command+adapter delay 120 ms (lens lag 100 ms) ===
+candidate                                 in DOF  moving hunt(still) stop overshoot
+STANDARD (shipped)                         88.6%   65.8%      0.0368         8.7 cm
+fast settle (stillTau .30)                 92.9%   78.5%      0.0706         8.1 cm
+fast settle .20                            93.9%   82.7%      0.1245         7.7 cm
+lead .15                                   87.9%   65.4%      0.0365        10.2 cm
+lead .20                                   87.8%   66.5%      0.0380        11.8 cm
+settle .30 + lead .15                      93.0%   79.7%      0.0752         9.3 cm
+settle .30 + lead .15 + gate               93.1%   79.4%      0.0592         8.9 cm
+settle .25 + lead .18 + gate               93.7%   81.9%      0.0772         9.6 cm
+settle .30 + lead .20 + gate               93.1%   80.0%      0.0599        10.3 cm
+settle .25 + lead .15 + gate v0 .015       94.1%   83.0%      0.0803         9.0 cm
+
+=== Sigma 25 mm, lens f/2.8 (= camera may display f/2.0 with the booster), command+adapter delay 200 ms (lens lag 100 ms) ===
+candidate                                 in DOF  moving hunt(still) stop overshoot
+STANDARD (shipped)                         86.5%   58.9%      0.0362         8.7 cm
+fast settle (stillTau .30)                 89.8%   68.4%      0.0702         8.1 cm
+fast settle .20                            91.1%   73.3%      0.1249         7.7 cm
+lead .15                                   85.7%   58.5%      0.0362        10.2 cm
+lead .20                                   85.4%   59.0%      0.0373        11.8 cm
+settle .30 + lead .15                      90.1%   70.0%      0.0752         9.3 cm
+settle .30 + lead .15 + gate               89.9%   69.0%      0.0593         8.9 cm
+settle .25 + lead .18 + gate               90.9%   72.9%      0.0775         9.6 cm
+settle .30 + lead .20 + gate               90.1%   70.2%      0.0601        10.3 cm
+settle .25 + lead .15 + gate v0 .015       91.4%   74.2%      0.0804         9.0 cm
+
+=== Panasonic 7-14mm @ 14 mm, f/4, native (no booster), standard mode ===
+STANDARD                                   99.6%   98.8%      0.0368         8.7 cm
+
+=== Sigma 25 mm + 0.71x booster, lens f/2.0 (PRIMARY), 120 ms delay ===
+  STANDARD
+    still_0.9m               in DOF  95.3%   moving   nan%   hunt 0.0346   overshoot   nan cm
+    still_1.5m               in DOF 100.0%   moving   nan%   hunt 0.0389   overshoot   nan cm
+    slow_toward_1.5-0.9      in DOF  84.4%   moving  72.6%   hunt 0.0037   overshoot   nan cm
+    walk_toward_2.6-0.9      in DOF  58.3%   moving  19.9%   hunt 0.0050   overshoot   nan cm
+    walk_away_0.9-2.6        in DOF  86.0%   moving  70.0%   hunt 0.0096   overshoot   nan cm
+    sudden_stop_at_1.1       in DOF  66.7%   moving  34.2%   hunt 0.0036   overshoot   8.7 cm
+    face_blocked             in DOF  67.7%   moving  44.6%   hunt 0.0053   overshoot   nan cm
+  SHALLOW default (settle 0.30 s, prediction 150 ms, prediction fades as the subject slows)
+    still_0.9m               in DOF  95.9%   moving   nan%   hunt 0.0567   overshoot   nan cm
+    still_1.5m               in DOF  99.7%   moving   nan%   hunt 0.0617   overshoot   nan cm
+    slow_toward_1.5-0.9      in DOF  91.0%   moving  81.5%   hunt 0.0109   overshoot   nan cm
+    walk_toward_2.6-0.9      in DOF  68.5%   moving  31.3%   hunt 0.0155   overshoot   nan cm
+    walk_away_0.9-2.6        in DOF  89.1%   moving  76.2%   hunt 0.0274   overshoot   nan cm
+    sudden_stop_at_1.1       in DOF  76.5%   moving  54.9%   hunt 0.0185   overshoot   8.9 cm
+    face_blocked             in DOF  76.9%   moving  69.1%   hunt 0.0154   overshoot   nan cm
+
+=== ceiling: perfect distance readings, Sigma lens f/2.0, 120 ms delay ===
+  STANDARD   in DOF 85.8%  moving 53.0%  hunt 0.0000
+  SHALLOW    in DOF 90.5%  moving 68.6%  hunt 0.0000
