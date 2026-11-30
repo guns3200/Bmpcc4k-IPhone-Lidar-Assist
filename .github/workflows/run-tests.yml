@@ -1,0 +1,36 @@
+name: Run unit tests
+
+# Manual only, so it can never block or slow the IPA build.
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Test (iOS Simulator)
+        run: |
+          set -o pipefail
+          DEST=$(xcrun simctl list devices available | grep -m1 -E "iPhone" | sed -E 's/^ *(.*) \(([0-9A-F-]{36})\).*/\2/')
+          echo "Simulator: $DEST"
+          xcodebuild \
+            -project BMPCCAutofocus.xcodeproj \
+            -scheme BMPCCAutofocus \
+            -destination "id=$DEST" \
+            CODE_SIGNING_ALLOWED=NO \
+            test 2>&1 | tee xcodetest.log
+
+      - name: Upload test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodetest-log
+          path: xcodetest.log
