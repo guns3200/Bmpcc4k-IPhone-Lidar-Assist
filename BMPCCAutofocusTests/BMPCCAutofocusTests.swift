@@ -720,3 +720,15 @@ final class ClosestFocusAnchorTests: XCTestCase {
         XCTAssertFalse(other.anchorEnabled)
     }
 }
+
+// MARK: - Animal mode left out
+
+final class OfferedModesTests: XCTestCase {
+    func testAnimalIsNotOfferedButItsDataIsKept() {
+        XCTAssertEqual(Subject.offered, [.face, .body, .object])
+        var lib = ProfileLibrary()
+        lib.updateActive(subject: "animal") { $0.add(distance: 1, focus: 0.3); $0.add(distance: 2, focus: 0.5) }
+        XCTAssertEqual(lib.active.map(for: "animal").points.count, 2)      // saved Animal marks untouched
+        XCTAssertFalse(lib.active.calibratedModes.contains("animal"))       // but not listed
+    }
+}

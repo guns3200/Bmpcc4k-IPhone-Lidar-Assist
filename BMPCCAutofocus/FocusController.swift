@@ -124,6 +124,10 @@ final class FocusController: ObservableObject {
     private var lastSpokenAt: TimeInterval = 0
     private var lastSpokenKey = ""
     private var guideFace: Double?          // smoothed face distance for spoken directions
+    private var holdStart: TimeInterval?    // when the person arrived on the spot (3 s countdown)
+    private var lastDirectionAt: TimeInterval = -100   // last spoken "step forward/back"
+    private static let holdSeconds = 3.0
+    private static let directionGap = 3.0   // time to move after a direction before the next one
     private var pendingTrend: MotionTrend = .unknown
     private var pendingTrendSince: TimeInterval = 0
 
@@ -493,6 +497,8 @@ final class FocusController: ObservableObject {
         learnPauseUntil = 0
         guideFace = nil
         lastSpokenKey = ""
+        holdStart = nil
+        lastDirectionAt = -100
         var state = BodyLearning()
         state.targets = Self.learningTargets(for: activeProfile.map(for: "face"))
         state.message = "Mark 1 of 3: stand about \(Self.metres(state.targets[0])) from the camera, facing it."
@@ -553,6 +559,7 @@ final class FocusController: ObservableObject {
         guard let b = m.distance, b.isFinite else {
             state.onSpot = false
             state.message = "\(markLabel): stand facing the camera with your shoulders in view."
+            holdStart = nil
             say("Stand facing the camera.", key: "body")
             if state != bodyLearning { bodyLearning = state }
             return
@@ -569,6 +576,7 @@ final class FocusController: ObservableObject {
             guard let f = m.pairedFaceDistance, f.isFinite else {
                 state.onSpot = false
                 state.message = "\(markLabel): face the camera so it can see your face and shoulders."
+                holdStart = nil
                 say("Turn to face the camera.", key: "face")
                 if state != bodyLearning { bodyLearning = state }
                 return
@@ -580,24 +588,42 @@ final class FocusController: ObservableObject {
         let g = (guideFace ?? here) + 0.3 * (here - (guideFace ?? here))
         guideFace = g
 
-        // Directions first: where to stand.
+        // Directions first: where to stand. Each direction says where you are now, then leaves you about
+        // 3 s to move before the next one, so it never stacks instructions while you are still walking.
         let error = g - target                       // + = too far away
         let tolerance = max(0.12, (beyondFace ? 0.10 : 0.08) * target)
-        if error > tolerance {
+        let canDirect = now - lastDirectionAt >= Self.directionGap
+        if abs(error) > tolerance {
+            let wasHolding = holdStart != nil
+            holdStart = nil
             state.onSpot = false
-            state.message = "\(markLabel): step forward about \(Self.spoken(error)) (now about \(Self.metres(g)), aim for \(Self.metres(target)))."
-            say("Step forward about \(Self.spoken(error)).", key: "fwd")
-        } else if error < -tolerance {
-            state.onSpot = false
-            state.message = "\(markLabel): step back about \(Self.spoken(error)) (now about \(Self.metres(g)), aim for \(Self.metres(target)))."
-            say("Step back about \(Self.spoken(error)).", key: "back")
+            let move = error > 0 ? "step forward" : "step back"
+            state.message = "\(markLabel): \(move) about \(Self.spoken(error)) (now about \(Self.metres(g)), aim for \(Self.metres(target)))."
+            if wasHolding {
+                say("You moved. You're at about \(Self.metres(g)). \(move.capitalized) about \(Self.spoken(error)).",
+                    key: "moved", force: true)
+                lastDirectionAt = now
+            } else if canDirect {
+                say("You're at about \(Self.metres(g)). \(move.capitalized) about \(Self.spoken(error)).",
+                    key: error > 0 ? "fwd" : "back", force: true)
+                lastDirectionAt = now
+            }
         } else {
-            if !state.onSpot { say("Right there. Hold still.", key: "spot", force: true) }
+            // On the spot: a spoken 3-2-1 countdown. The mark is saved only after the full hold, if the
+            // person stayed on the spot and both readings are steady.
             state.onSpot = true
+            if holdStart == nil {
+                holdStart = now
+                say("Right there. Hold still. Three. Two. One.", key: "count", force: true)
+            }
+            let held = now - (holdStart ?? now)
             let rb = learnBody.assess(now: now)
             let rf = beyondFace ? rb : learnFace.assess(now: now)
             let faceMap = activeProfile.map(for: "face")
-            if !rb.isGood || !rf.isGood {
+            if held < Self.holdSeconds {
+                let left = Int(ceil(Self.holdSeconds - held))
+                state.message = "\(markLabel): right there. Hold still… \(left)"
+            } else if !rb.isGood || !rf.isGood {
                 state.message = "\(markLabel): right there. Hold still…"
             } else if let bd = rb.distance {
                 // The steady body reading, and where that puts the person in Face terms.
@@ -620,9 +646,11 @@ final class FocusController: ObservableObject {
                     state.anchorFace = fd
                     state.anchorBody = bd
                     state.onSpot = false
+                    holdStart = nil
                     learnBody.reset(); learnFace.reset()
                     guideFace = nil
-                    learnPauseUntil = now + 2.5
+                    learnPauseUntil = now + 4.0            // let the "got it" sentence finish first
+                    lastDirectionAt = now
                     if state.learned.count >= BodyLearning.target {
                         state.done = true
                         state.message = "Done. Body is calibrated for \(activeProfile.name). The far mark is estimated: check it with focus peaking."
@@ -661,7 +689,10 @@ final class FocusController: ObservableObject {
         try? AVAudioSession.sharedInstance().setCategory(.playback, options: [.duckOthers])
         try? AVAudioSession.sharedInstance().setActive(true)
         if speech.isSpeaking { speech.stopSpeaking(at: .word) }
-        speech.speak(AVSpeechUtterance(string: text))
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.85     // a little slower: you are across the room
+        utterance.postUtteranceDelay = 0.3
+        speech.speak(utterance)
     }
 
     /// Every change to presets and marks goes through here, so nothing waits for a "Save" button.

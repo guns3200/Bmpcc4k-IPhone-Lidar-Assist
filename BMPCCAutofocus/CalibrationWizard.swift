@@ -97,7 +97,7 @@ struct CalibrationWizard: View {
             Text("What are you following?").font(.subheadline.bold())
             Picker("Track", selection: Binding(get: { tracker.subject },
                                                set: { tracker.setSubject($0) })) {
-                ForEach(Subject.allCases) { Text($0.title).tag($0) }
+                ForEach(Subject.offered) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
             Text("Marks are saved for this mode only, so each mode needs its own calibration.")

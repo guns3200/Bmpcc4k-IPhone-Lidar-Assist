@@ -37,6 +37,10 @@ enum Subject: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The modes the app offers. Animal is left out (user decision): its code and any saved Animal marks
+    /// are kept, so it can come back, but it is no longer shown or selectable.
+    static var offered: [Subject] { [.face, .body, .object] }
+
     var widthStep: Double { self == .object || self == .animal ? 1 : 0.5 }
 
     var widthLabel: String {
@@ -51,7 +55,7 @@ enum Subject: String, CaseIterable, Identifiable {
     var sizeAdvice: String {
         switch self {
         case .face: return "Calibrate with the person you will film. A different face will read nearer or further."
-        case .body: return "Measured between the shoulders, so turning sideways makes the person read further away. Keep both shoulders in view."
+        case .body: return "Measured from the shoulders, checked against torso and head size so a sideways turn holds the distance. Keep the shoulders in view; hips in view help."
         case .animal: return "Finds cats and dogs. Set the animal's width front-on, and calibrate with the animal you will film."
         case .object: return "Estimated from how big the object looks. Calibrate with the same object, and set its approximate width."
         }
@@ -121,7 +125,8 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
     // MARK: - Settings storage
 
     private static func storedSubject() -> Subject {
-        Subject(rawValue: UserDefaults.standard.string(forKey: "settings.subject") ?? "") ?? .face
+        Subject(rawValue: UserDefaults.standard.string(forKey: "settings.subject") ?? "")
+            .flatMap { Subject.offered.contains($0) ? $0 : nil } ?? .face
     }
 
     private static func widthKey(_ s: Subject) -> String { "settings.width.\(s.rawValue)" }

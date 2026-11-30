@@ -86,6 +86,15 @@ replaced. The 20 cm offset is applied exactly as before.
   walk, untested on a real rig.**
 - **Cross-signal fusion** is limited to: size distance (confidence-weighted) + face->body ratio
   bridge + optional ARKit ego-motion. There is no second independent depth signal on an iPhone 14.
+- **Solo calibration pacing (user: "too fast")**: directions now say where you are ("You're at about 2.4 metres.
+  Step back about half a metre."), wait 3 s before the next direction, and on the spot a spoken "Three. Two. One."
+  countdown; the mark saves only after the full 3 s hold with steady readings. Leaving the spot during the countdown
+  says "You moved" and restarts it. Speech 15 % slower with a short pause after each sentence.
+- **Animal mode left out (user decision)**: `Subject.offered` = face, body, object drives both pickers; a saved
+  `settings.subject` of "animal" falls back to Face. The Animal code, its width setting and any saved Animal marks
+  are kept untouched, so it can be brought back by adding it to `offered`.
+- **Status after paired tests (Panasonic 7-14mm @ 14)**: usable for people at about 1-5 m (Body and Face); soft
+  under 1 m while moving (likely the focus-speed limit); Object mode and the Sigma + Metabones not yet camera-tested.
 - **Lens closest-focus anchor**: per preset `closestFocusM` / `useClosestAnchor` (optional fields; 25 cm built in for
   "7-14mm @" presets, the Panasonic's published minimum focus). The live loop focuses with `focusMapForFocusing` =
   marks + (closest, focus 0.0) when the anchor is clearly nearer than the nearest mark; `focusMap` (marks only) still

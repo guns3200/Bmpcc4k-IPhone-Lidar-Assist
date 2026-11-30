@@ -195,7 +195,7 @@ struct FocusProfile: Codable, Equatable, Identifiable {
 
     /// Which tracking modes have enough marks to focus (for the preset list).
     var calibratedModes: [String] {
-        ["face", "body", "animal", "object"].filter { map(for: $0).isUsable }
+        ["face", "body", "object"].filter { map(for: $0).isUsable }
     }
 
     /// Each tracking mode measures distance differently, so each keeps its own marks.

@@ -408,7 +408,7 @@ struct BottomBar: View {
         VStack(spacing: 10) {
             Picker("Track", selection: Binding(get: { tracker.subject },
                                                set: { tracker.setSubject($0) })) {
-                ForEach(Subject.allCases) { Text($0.title).tag($0) }
+                ForEach(Subject.offered) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
             if !controller.focusMap.isUsable, tracker.subject == .body, controller.canLearnBodyFromFace {
@@ -629,7 +629,7 @@ struct CalibrationSheet: View {
                         if let d = controller.distance {
                             Text("Mark sharp at about \(String(format: "%.2f", d)) m (estimate)")
                         } else {
-                            Text("No LiDAR reading yet")
+                            Text(controller.tracker.hasLiDAR ? "No LiDAR reading yet" : "No subject found yet")
                         }
                     }
                     .disabled(controller.distance == nil)
