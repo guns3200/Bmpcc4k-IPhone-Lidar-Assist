@@ -86,6 +86,17 @@ replaced. The 20 cm offset is applied exactly as before.
   walk, untested on a real rig.**
 - **Cross-signal fusion** is limited to: size distance (confidence-weighted) + face->body ratio
   bridge + optional ARKit ego-motion. There is no second independent depth signal on an iPhone 14.
+- **Offset correction made safe**: user's phone is on the hot shoe directly above the sensor (3 in up, 3 in right), so
+  the true axial offset is about 0-3 cm, not the saved 20 cm. Changing `offsetCm` now shifts every saved mark (all
+  presets, all modes) by the same delta (`ProfileLibrary.shiftAllMarks`), which keeps focus identical for the same
+  phone reading; tape (`confirmed`) distances are untouched. The 20 cm value itself was NOT changed by code: the user
+  decides. With a ~0 cm offset the "product only 10 cm from the phone" concern goes away.
+- **Object mode = product work (user decision)**: Object defaults are now 0.30 / 0.38 / 0.48 m (camera 1-1.5 ft from
+  bottles, cologne, packaging; far a hair past 1.5 ft), with the verified 25 cm closest-focus anchor below. Plans keep
+  1 cm resolution; steppers move 2 cm under 1 m and show cm and ft. A previously EDITED Object plan is kept: tap "Use
+  the recommended distances" to switch. OPEN QUESTION: with the 20 cm phone-to-sensor offset, a product at 1 ft from
+  the sensor is ~10 cm from the phone, inside the iPhone 14 camera's close-focus limit; the user is checking the real
+  offset. If it really is 20 cm, near-range product tracking may fail and the phone may need to sit further back.
 - **Voice never cuts itself off (field bug: directions were interrupted mid-sentence)**: no `stopSpeaking` anywhere.
   Directions are spoken only when the voice has finished AND 2.5 s have passed since (`voiceIsFree`), with the
   instruction first ("Step back about half a metre. You're at 2.4 metres."); the 3-2-1 countdown waits for silence;

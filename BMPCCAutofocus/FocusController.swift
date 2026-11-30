@@ -100,8 +100,19 @@ final class FocusController: ObservableObject {
     }
     /// Distance between the phone's LiDAR and the lens' sensor plane, centimetres.
     /// Positive if the phone is in front of the sensor plane.
+    /// Changing the offset also shifts every saved mark by the same amount, so existing calibrations keep
+    /// focusing exactly as before (a mark stores phone reading + offset). Nothing needs redoing.
     @Published var offsetCm: Double = Settings.load("offsetCm", default: 0) {
-        didSet { Settings.save("offsetCm", offsetCm) }
+        didSet {
+            Settings.save("offsetCm", offsetCm)
+            let delta = (offsetCm - oldValue) / 100.0
+            if delta != 0, delta.isFinite {
+                library.shiftAllMarks(by: delta)
+                persist()
+                engine.reset()
+                stability.reset()
+            }
+        }
     }
 
     private var filteredInverse: Double?

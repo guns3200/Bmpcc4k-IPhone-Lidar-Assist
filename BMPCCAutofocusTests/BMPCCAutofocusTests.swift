@@ -446,16 +446,16 @@ final class CalibrationPlanTests: XCTestCase {
         XCTAssertEqual(CalibrationPlan.defaults(for: .face).distances, [0.8, 1.8, 3.5])
         XCTAssertEqual(CalibrationPlan.defaults(for: .body).distances, [1.5, 3.0, 5.0])
         XCTAssertEqual(CalibrationPlan.defaults(for: .animal).distances, [1.0, 2.5, 4.0])
-        XCTAssertEqual(CalibrationPlan.defaults(for: .object).distances, [1.0, 2.5, 5.0])
-        XCTAssertEqual(CalibrationPlan.defaults(for: .object).near, 1.0)       // no longer 0.6 m
+        XCTAssertEqual(CalibrationPlan.defaults(for: .object).distances, [0.30, 0.38, 0.48])   // products: 1-1.5 ft
+        XCTAssertTrue(CalibrationPlan.defaults(for: .object).isValid)
     }
 
     func testEditingOneModeLeavesTheOthersAlone() {
         let d = freshDefaults()
         var object = CalibrationPlanStore.load(.object, defaults: d)
-        object.set(0, to: 1.5)
+        object.set(0, to: 0.32)
         CalibrationPlanStore.save(object, for: .object, defaults: d)
-        XCTAssertEqual(CalibrationPlanStore.load(.object, defaults: d).near, 1.5)
+        XCTAssertEqual(CalibrationPlanStore.load(.object, defaults: d).near, 0.32, accuracy: 1e-9)
         XCTAssertEqual(CalibrationPlanStore.load(.face, defaults: d), .defaults(for: .face))
         XCTAssertEqual(CalibrationPlanStore.load(.body, defaults: d), .defaults(for: .body))
         XCTAssertEqual(CalibrationPlanStore.load(.animal, defaults: d), .defaults(for: .animal))
@@ -730,5 +730,25 @@ final class OfferedModesTests: XCTestCase {
         lib.updateActive(subject: "animal") { $0.add(distance: 1, focus: 0.3); $0.add(distance: 2, focus: 0.5) }
         XCTAssertEqual(lib.active.map(for: "animal").points.count, 2)      // saved Animal marks untouched
         XCTAssertFalse(lib.active.calibratedModes.contains("animal"))       // but not listed
+    }
+}
+
+
+// MARK: - Offset change keeps calibration valid
+
+final class OffsetShiftTests: XCTestCase {
+    func testShiftingMarksKeepsFocusForTheSamePhoneReading() {
+        var lib = ProfileLibrary()
+        lib.updateActive(subject: "face") { $0.add(distance: 1.0, focus: 0.4, confirmed: 0.8); $0.add(distance: 3.0, focus: 0.8) }
+        lib.updateActive(subject: "object") { $0.add(distance: 0.5, focus: 0.2); $0.add(distance: 0.7, focus: 0.3) }
+        let phoneReading = 1.6                                   // metres the phone measured, before offset
+        let before = lib.active.map(for: "face").focus(forDistance: phoneReading + 0.20)!   // offset 20 cm
+        lib.shiftAllMarks(by: -0.18)                             // offset changed 20 cm -> 2 cm
+        let after = lib.active.map(for: "face").focus(forDistance: phoneReading + 0.02)!
+        XCTAssertEqual(before, after, accuracy: 1e-9)
+        XCTAssertEqual(lib.active.map(for: "face").points.first { $0.confirmed != nil }!.confirmed, 0.8)   // tape value kept
+        let object = lib.active.map(for: "object").points.map(\.distance).sorted()
+        XCTAssertEqual(object[0], 0.32, accuracy: 1e-9)
+        XCTAssertEqual(object[1], 0.52, accuracy: 1e-9)
     }
 }

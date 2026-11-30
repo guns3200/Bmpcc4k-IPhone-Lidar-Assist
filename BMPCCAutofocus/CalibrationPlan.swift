@@ -26,7 +26,10 @@ struct CalibrationPlan: Codable, Equatable {
         case "face": return CalibrationPlan(near: 0.8, middle: 1.8, far: 3.5)
         case "body": return CalibrationPlan(near: 1.5, middle: 3.0, far: 5.0)
         case "animal": return CalibrationPlan(near: 1.0, middle: 2.5, far: 4.0)
-        case "object": return CalibrationPlan(near: 1.0, middle: 2.5, far: 5.0)    // was 0.6 m
+        // Object mode is for products on a table (bottles, cologne, packaging): the camera works about
+        // 1 to 1.5 ft away (0.30-0.46 m). Far sits a hair past 1.5 ft so the furthest shot is inside the
+        // calibrated range; nearer than Near, focus heads for the lens's closest-focus anchor.
+        case "object": return CalibrationPlan(near: 0.30, middle: 0.38, far: 0.48)
         default: return CalibrationPlan(near: 1.0, middle: 2.5, far: 5.0)
         }
     }
@@ -46,17 +49,17 @@ struct CalibrationPlan: Codable, Equatable {
     var isValid: Bool { problems().isEmpty }
 
     /// Sets one distance (0 = near, 1 = middle, 2 = far), nudging the later ones out of the way if
-    /// needed so the plan stays valid. Values are kept to 5 cm.
+    /// needed so the plan stays valid. Values are kept to 1 cm (product work is done at 30-50 cm).
     mutating func set(_ index: Int, to value: Double) {
-        let v = (min(max(value, Self.limits.lowerBound), Self.limits.upperBound) * 20).rounded() / 20
+        let v = (min(max(value, Self.limits.lowerBound), Self.limits.upperBound) * 100).rounded() / 100
         switch index {
         case 0: near = v
         case 1: middle = v
         default: far = v
         }
         // Keep the order and spacing valid, moving later distances outwards (never earlier ones).
-        if middle < near * Self.minRatio { middle = ((near * Self.minRatio) * 20).rounded(.up) / 20 }
-        if far < middle * Self.minRatio { far = ((middle * Self.minRatio) * 20).rounded(.up) / 20 }
+        if middle < near * Self.minRatio { middle = ((near * Self.minRatio) * 100).rounded(.up) / 100 }
+        if far < middle * Self.minRatio { far = ((middle * Self.minRatio) * 100).rounded(.up) / 100 }
         far = min(far, Self.limits.upperBound)
     }
 }

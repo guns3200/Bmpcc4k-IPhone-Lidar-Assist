@@ -36,6 +36,18 @@ struct FocusMap: Codable, Equatable {
     mutating func remove(id: UUID) { points.removeAll { $0.id == id } }
     mutating func removeAll() { points.removeAll() }
 
+    /// Moves every mark's recorded distance by `metres`. Used when the phone-to-sensor offset changes:
+    /// a mark stores (phone reading + offset), so shifting it by the same change keeps focus exactly the
+    /// same for the same phone reading. Tape-measure (`confirmed`) distances are true distances and stay.
+    /// A shift that would put a mark at or under 5 cm is not applied to that mark.
+    mutating func shiftDistances(by metres: Double) {
+        guard metres != 0, metres.isFinite else { return }
+        for i in points.indices where points[i].distance + metres > 0.05 {
+            points[i].distance += metres
+        }
+        points.sort { $0.inverse < $1.inverse }
+    }
+
     func focus(forDistance d: Double) -> Double? {
         guard d > 0 else { return nil }
         return focus(forInverseDistance: 1.0 / d)
@@ -237,6 +249,17 @@ struct ProfileLibrary: Codable, Equatable {
         let p = FocusProfile(name: name, focalLengthMM: focalLengthMM)
         profiles.append(p)
         activeID = p.id
+    }
+
+    /// Shifts the marks of every preset and every mode (see `FocusMap.shiftDistances`).
+    mutating func shiftAllMarks(by metres: Double) {
+        for i in profiles.indices {
+            profiles[i].map.shiftDistances(by: metres)
+            if var others = profiles[i].otherMaps {
+                for key in others.keys { others[key]?.shiftDistances(by: metres) }
+                profiles[i].otherMaps = others
+            }
+        }
     }
 
     mutating func renameActive(_ name: String) {

@@ -64,12 +64,16 @@ struct CalibrationWizard: View {
     }
 
     private func distanceEditor(_ index: Int) -> some View {
-        Stepper(value: Binding(get: { plan.distances[index] }, set: { edit(index, to: $0) }),
-                in: CalibrationPlan.limits, step: 0.1) {
+        // Under 1 m (product work) the stepper moves 2 cm at a time and shows centimetres, plus feet.
+        let d = plan.distances[index]
+        return Stepper(value: Binding(get: { plan.distances[index] }, set: { edit(index, to: $0) }),
+                       in: CalibrationPlan.limits, step: d < 1.0 ? 0.02 : 0.1) {
             HStack {
                 Text(CalibrationPlan.labels[index])
                 Spacer()
-                Text(String(format: "%.1f m", plan.distances[index])).monospacedDigit().bold()
+                Text(d < 1.0 ? String(format: "%.0f cm (%.1f ft)", d * 100, d / 0.3048)
+                             : String(format: "%.1f m", d))
+                    .monospacedDigit().bold()
             }
         }
     }
@@ -392,7 +396,9 @@ struct CalibrationWizard: View {
         return mm
     }
 
-    private func distanceText(_ d: Double) -> String { String(format: "%g m", d) }
+    private func distanceText(_ d: Double) -> String {
+        d < 1.0 ? String(format: "%.0f cm (%.1f ft)", d * 100, d / 0.3048) : String(format: "%g m", d)
+    }
 
     private func go(_ s: Step) { step = s }
 

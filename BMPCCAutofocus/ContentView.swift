@@ -708,7 +708,7 @@ struct CalibrationSheet: View {
                     VStack(alignment: .leading) {
                         Text(String(format: "Phone-to-sensor offset: %.0f cm", controller.offsetCm))
                         Slider(value: $controller.offsetCm, in: -30...30, step: 1)
-                        Text("Distance along the lens axis between the phone and the sensor plane. Mounting the phone above the camera changes what the phone sees at close range, not this number.")
+                        Text("How far the phone's lens sits in front of the camera's sensor mark (⦵), along the shooting direction. On the hot shoe right above the sensor this is about 0-3 cm; height and sideways offset do not count. Changing it moves your saved marks with it, so your calibration stays valid.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
