@@ -18,7 +18,15 @@ struct CalibrationWizard: View {
     /// Near, middle and far for the CURRENT tracking mode. Each mode has its own plan, stored
     /// separately (CalibrationPlanStore), so editing one never changes another.
     @State private var plan: CalibrationPlan = .defaults(for: .face)
-    private var targets: [Double] { plan.distances }
+    /// Every distance the guided calibration walks through, near to far: the three editable ones plus, for a
+    /// known lens, its extra recommended distances (e.g. Sigma 18-35 Face: 0.7, 0.9, 1.2, 1.5, 2.5 m), so the
+    /// whole recommended set is done in one pass. An extra within 5 % of an editable distance is not repeated.
+    private var targets: [Double] {
+        let extras = controller.recommendation(for: tracker.subject)?.extras ?? []
+        var all = plan.distances
+        for e in extras where !all.contains(where: { abs($0 - e) / e < 0.05 }) { all.append(e) }
+        return all.sorted()
+    }
 
     @State private var step: Step = .check
     @State private var focus: Double = 0.5
@@ -178,8 +186,10 @@ struct CalibrationWizard: View {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")
                     .font(.footnote).foregroundStyle(.orange)
             }
-            if let rec = controller.recommendation(for: tracker.subject) {
-                Text("Recommended for this lens: " + rec.all.map(distanceText).joined(separator: ", ") + ". " + rec.note)
+            if let rec = controller.recommendation(for: tracker.subject), !rec.extras.isEmpty {
+                Text("This lens also gets marks at " + rec.extras.map(distanceText).joined(separator: " and ")
+                     + ". You'll do all \(targets.count) in order: " + targets.map(distanceText).joined(separator: ", ")
+                     + ". Already-marked ones can be skipped. " + rec.note)
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if plan != recommendedPlan {
@@ -452,7 +462,9 @@ struct CalibrationWizard: View {
         switch step {
         case .check: return "Check your setup"
         case .lensTest: return "Test the lens"
-        case .mark(let i): return "\(CalibrationPlan.labels[i]) mark: \(distanceText(targets[i]))"
+        case .mark(let i):
+            return targets.count == 3 ? "\(CalibrationPlan.labels[i]) mark: \(distanceText(targets[i]))"
+                                      : "Mark \(i + 1) of \(targets.count): \(distanceText(targets[i]))"
         case .extra: return "Extra mark: \(distanceText(extraDistance))"
         case .done: return "All done"
         }

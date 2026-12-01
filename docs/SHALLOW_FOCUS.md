@@ -230,3 +230,7 @@ each with an "Add a mark at" button, so a new recommendation costs one mark, not
 - `OffsetShiftTests` - **test was wrong**: shifting marks in metres keeps focus exact at the marks, but the
   curve between them is interpolated in 1/distance, so it moves slightly (0.012 halfway across a 1-3 m gap for
   an 18 cm shift). The test now checks exact at marks and within 0.02 between them.
+
+**Update:** for a known lens the guided calibration now walks through the extra recommended distances as
+regular steps (Sigma Face: 0.7, 0.9, 1.2, 1.5, 2.5 m, "Mark 1 of 5"...), not as optional add-ons. Plain
+3-mark lenses (Panasonic) are unchanged.
