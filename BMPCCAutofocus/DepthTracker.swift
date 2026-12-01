@@ -63,6 +63,26 @@ enum Subject: String, CaseIterable, Identifiable {
 }
 
 /// One reading handed to the focus pipeline. All distances are ESTIMATES unless `hasLiDAR`.
+/// Who is being filmed. Distance comes from how big a face or body looks, so a child (smaller face and
+/// shoulders) reads too far away with adult sizes, and focus lands behind them (field, 30 Nov 2026).
+/// Child scales are starting points from typical proportions (about 6-10 years old), not measurements of a
+/// particular child; the Face width setting and "Match size" still fine-tune them.
+enum PersonSize: String, CaseIterable {
+    case adult, child
+
+    var title: String { self == .adult ? "Adult" : "Child" }
+
+    /// Child size / adult size for the subject's measuring width. 1 for objects (and animals).
+    func scale(for subject: Subject) -> Double {
+        guard self == .child else { return 1 }
+        switch subject {
+        case .face: return 0.85      // face width about 12 cm vs 14-15 cm
+        case .body: return 0.75      // shoulders about 28-30 cm vs 38-40 cm
+        default: return 1
+        }
+    }
+}
+
 struct FocusReading {
     var distance: Double?            // metres as the phone sees it (before the mount offset); nil = nothing usable
     var confidence: Double           // 0...1, how much to trust it
@@ -103,6 +123,15 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
             UserDefaults.standard.set(assumedWidthCm, forKey: DepthTracker.widthKey(subject))
             let metres = assumedWidthCm / 100.0
             queue.async { [weak self] in self?.widthM = metres }
+        }
+    }
+
+    /// Adult or child (see PersonSize). Stored; applies to Face and Body distances, not to saved marks.
+    @Published var person: PersonSize = PersonSize(rawValue: UserDefaults.standard.string(forKey: "settings.personSize") ?? "") ?? .adult {
+        didSet {
+            UserDefaults.standard.set(person.rawValue, forKey: "settings.personSize")
+            let p = person
+            queue.async { [weak self] in self?.personQ = p }
         }
     }
 
@@ -149,6 +178,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
 
     private var subjectQ: Subject = DepthTracker.storedSubject()
     private var widthM: Double = DepthTracker.storedWidth(for: DepthTracker.storedSubject()) / 100.0
+    private var personQ: PersonSize = PersonSize(rawValue: UserDefaults.standard.string(forKey: "settings.personSize") ?? "") ?? .adult
     private var lidar = false
     private var request: VNTrackObjectRequest?
     private var pendingSeed: CGPoint?      // normalised image coords, origin top-left
@@ -182,6 +212,17 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
     /// Body mode: the last distance accepted, for the "people don't teleport" check.
     private var lastBodyAccepted: (d: Double, t: TimeInterval)?
     private static let lostAfter: TimeInterval = 4.0
+    /// A head turned away for less than this keeps the last good distance; longer, the turned face is used.
+    static let turnedFaceHold: TimeInterval = 2.0
+    /// Just above the engine's 0.30 cut-off: used, but with little prediction and heavy smoothing.
+    static let turnedFaceConfidence = 0.33
+
+    /// A head turned by `yaw` looks narrower, so it reads too far. Scale the distance back by the square root
+    /// of cos(yaw) (the face box keeps some width from the side of the head), never by more than 20 %.
+    /// A field-check heuristic, not a measured curve. Pure, so it is unit-tested.
+    static func turnedFaceCorrection(yaw: Double) -> Double {
+        max(0.8, min(1.0, cos(min(abs(yaw), 1.2)).squareRoot()))
+    }
 
     // Object box drift guard.
     private var lastObjectBox: CGRect?
@@ -438,6 +479,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         var usable = true      // false when the size would mislead (for example a turned head)
         var confidence = 0.8   // detector confidence combined with size and pose, 0...1
         var torsoPx: CGFloat?  // body only: shoulders-to-hips length, if the hips are visible
+        var yaw = 0.0          // face only: head turn, radians (absolute)
     }
 
     private func measureDetected(_ frame: ARFrame, reticle: CGRect) -> Outcome {
@@ -474,9 +516,21 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
             // A turned head is still the person's head: it is the best guide to which body is theirs.
             let head = CGPoint(x: best.rawBox.midX, y: best.rawBox.midY)
             if subjectQ == .face { lastFaceCenter = head }
-            if subjectQ == .face, let carried = bodyCarry(frame, anchor: head, reticle: reticle) {
+            // The head is in view, so the body next to it is certainly this person: the body may take over even
+            // when the last straight-on face was long ago (field, 30 Nov: a new person at the counter, looking
+            // down and to the side, held a stale focus for 14 s because the last face was a different person).
+            if subjectQ == .face, let carried = bodyCarry(frame, anchor: head, reticle: reticle, headVisible: true) {
                 lastSeen = frame.timestamp
                 return carried
+            }
+            // No body either. A briefly turned head keeps the last good distance (better than a guess). Turned
+            // for longer, estimate from the turned face itself, corrected for looking narrower, at low trust.
+            if subjectQ == .face, !lidar, frame.timestamp - lastFaceTime > Self.turnedFaceHold,
+               let raw = sizeDistance(sizePx: best.sizePx, frame: frame) {
+                lastSeen = frame.timestamp
+                let d = Double(raw) * Self.turnedFaceCorrection(yaw: best.yaw)
+                return Outcome(distance: Float(d), box: best.rawBox, confidence: Self.turnedFaceConfidence,
+                               state: "Face turned: estimating from the side")
             }
             return missed(best.rawBox, "Face turned: holding focus")
         }
@@ -511,7 +565,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
             $0.usable && grown.contains(CGPoint(x: $0.rawBox.midX, y: $0.rawBox.midY))
         }
         guard let face = faces.max(by: { $0.sizePx < $1.sizePx }) else { return nil }
-        return sizeDistance(sizePx: face.sizePx, frame: frame, widthM: Self.storedWidth(for: .face) / 100.0)
+        return sizeDistance(sizePx: face.sizePx, frame: frame, widthM: Self.storedWidth(for: .face) / 100.0, kind: .face)
     }
 
     // MARK: - Face to body continuity
@@ -538,13 +592,16 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
     /// afterwards only the change in its size moves the estimate. It is also kept within 1.6x of the last
     /// face distance, because a change of posture can change shoulder width a lot without the person
     /// moving. When there is no recent face to anchor to, the learned ratio (or 1.0, "approximate") is used.
-    private func bodyCarry(_ frame: ARFrame, anchor: CGPoint, reticle: CGRect) -> Outcome? {
+    private func bodyCarry(_ frame: ARFrame, anchor: CGPoint, reticle: CGRect, headVisible: Bool = false) -> Outcome? {
         // Allowed within 10 s of the last good face, OR for as long as the body has been followed without
         // a break (clip 2: someone looking down at a phone for more than 10 s is still the same person).
         let recentFace = frame.timestamp - lastFaceTime < 10.0
         let unbroken = carryRef != nil && frame.timestamp - lastCarryTime < 1.5
-        guard !lidar, recentFace || unbroken,
+        guard !lidar, recentFace || unbroken || headVisible,
               let body = nearestBody(frame, anchor: anchor), let bodyF = bodyDistance(body, frame: frame) else { return nil }
+        // Allowed only because the head is in view: anything remembered belongs to an earlier moment (or
+        // person), so start the hand-off afresh.
+        if !recentFace && !unbroken { carryRef = nil }
         let bodyD = Double(bodyF)
         var approximate = false
         var estimate: Double
@@ -573,7 +630,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
             }
             carryRef = (estimate, bodyD, torsoNow)
         }
-        if let face = lastFaceDistance {
+        if let face = lastFaceDistance, recentFace {     // a stale face (maybe someone else) is no guide
             estimate = min(max(estimate, face / 1.6), face * 1.6)
         }
         // Less trusted than a face, and a little less the longer the face stays away, but never below the
@@ -607,7 +664,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
     }
 
     private func bodyDistance(_ body: Candidate, frame: ARFrame) -> Float? {
-        sizeDistance(sizePx: body.sizePx, frame: frame, widthM: Self.storedWidth(for: .body) / 100.0)
+        sizeDistance(sizePx: body.sizePx, frame: frame, widthM: Self.storedWidth(for: .body) / 100.0, kind: .body)
     }
 
     /// Turning only ever makes a body part look SMALLER, never bigger. So when shoulder width shrinks
@@ -685,6 +742,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
                 var c = Candidate(rawBox: raw(face.boundingBox), sizePx: face.boundingBox.width * upright.width)
                 // A head turned more than about 25 degrees looks narrower, which reads as further away.
                 let yaw = abs(face.yaw?.doubleValue ?? 0)
+                c.yaw = yaw
                 c.usable = yaw < 0.45
                 c.confidence = Double(face.confidence) * sizeFactor(c.sizePx) * (1.0 - 0.6 * min(1.0, yaw / 0.45))
                 return c
@@ -745,10 +803,13 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
     // MARK: - Distance
 
     /// Pinhole model: distance = focal length (px) x real width / width in pixels.
-    private func sizeDistance(sizePx: CGFloat, frame: ARFrame, widthM override: Double? = nil) -> Float? {
+    /// `kind`: which subject the width belongs to (default: the current mode), for the adult/child scale.
+    private func sizeDistance(sizePx: CGFloat, frame: ARFrame, widthM override: Double? = nil,
+                              kind: Subject? = nil) -> Float? {
         guard sizePx > 4 else { return nil }
         let focalPx = Double(frame.camera.intrinsics[0][0])   // the camera's own intrinsics, in pixels
-        let metres = focalPx * (override ?? widthM) / Double(sizePx)
+        let width = (override ?? widthM) * personQ.scale(for: kind ?? subjectQ)
+        let metres = focalPx * width / Double(sizePx)
         return (metres >= 0.15 && metres <= 50) ? Float(metres) : nil
     }
 

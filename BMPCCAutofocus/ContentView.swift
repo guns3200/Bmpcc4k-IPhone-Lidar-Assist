@@ -890,6 +890,16 @@ struct CalibrationSheet: View {
                 }
 
                 if !tracker.hasLiDAR {
+                    Section {
+                        Picker("Filming", selection: Binding(get: { tracker.person }, set: { tracker.person = $0 })) {
+                            ForEach(PersonSize.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                    } header: {
+                        Text("Who you're filming")
+                    } footer: {
+                        Text("A child's face and shoulders are smaller, so with Adult they read too far away and focus lands behind them. Switch to Child when filming a child. Your marks stay the same. Calibrate with Adult when using the laptop face.")
+                    }
                     Section("Size-based distance (no LiDAR)") {
                         VStack(alignment: .leading) {
                             Text(String(format: "%@: %.1f cm", tracker.subject.widthLabel, tracker.assumedWidthCm))

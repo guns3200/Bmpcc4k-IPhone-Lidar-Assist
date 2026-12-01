@@ -188,6 +188,12 @@ struct CalibrationWizard: View {
             if !tracker.hasLiDAR {
                 Text("\(tracker.subject.widthLabel): \(tracker.assumedWidthCm, specifier: "%.1f") cm (change it in Calibrate, before marking)")
                     .font(.footnote).foregroundStyle(.secondary)
+                Picker("Calibrating with", selection: Binding(get: { tracker.person }, set: { tracker.person = $0 })) {
+                    ForEach(PersonSize.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Text("Pick who is in front of the phone while you calibrate: Adult for the laptop face or a grown-up.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
 
             Text("Calibration distances for \(tracker.subject.title)").font(.subheadline.bold())

@@ -1044,3 +1044,27 @@ final class LensRecommendationTests: XCTestCase {
         XCTAssertEqual(back.active.lensType, lib.active.lensType)
     }
 }
+
+// MARK: - Field 30 Nov evening: child reads too far; turned face held a stale focus
+
+final class PersonAndTurnedFaceTests: XCTestCase {
+    func testChildScalesFaceAndBodyOnly() {
+        XCTAssertEqual(PersonSize.adult.scale(for: .face), 1)
+        XCTAssertEqual(PersonSize.child.scale(for: .face), 0.85, accuracy: 1e-12)
+        XCTAssertEqual(PersonSize.child.scale(for: .body), 0.75, accuracy: 1e-12)
+        XCTAssertEqual(PersonSize.child.scale(for: .object), 1)
+    }
+
+    func testTurnedFaceCorrectionIsGentleAndBounded() {
+        let c = DepthTracker.turnedFaceCorrection
+        XCTAssertEqual(c(0), 1, accuracy: 1e-12)                       // straight on: unchanged
+        XCTAssertEqual(c(0.45), cos(0.45).squareRoot(), accuracy: 1e-12) // just turned: about 5 % nearer
+        XCTAssertEqual(c(1.5), 0.8, accuracy: 1e-12)                   // side-on: never more than 20 %
+        XCTAssertEqual(c(-0.6), c(0.6), accuracy: 1e-12)
+        for y in stride(from: 0.0, through: 1.5, by: 0.1) { XCTAssertTrue((0.8...1.0).contains(c(y))) }
+    }
+
+    func testTurnedFaceStaysAboveTheEngineCutOff() {
+        XCTAssertGreaterThan(DepthTracker.turnedFaceConfidence, EngineParams().minConfidence)
+    }
+}

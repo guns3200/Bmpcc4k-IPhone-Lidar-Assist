@@ -239,3 +239,26 @@ regular steps (Sigma Face: 0.7, 0.9, 1.2, 1.5, 2.5 m, "Mark 1 of 5"...), not as 
 showed a distance editor for its step number, and steps 4-5 have no editor (only 3 editable distances), so it
 read past the end of the plan. Now an editor is shown only when the step's distance is one of the three
 editable ones, and every step index is range-checked. Marks confirmed before the crash were already saved.
+
+## 14. Field test 30 Nov evening (child on the bed, adult in the kitchen) and fixes
+
+FIELD, camera footage + phone status bar:
+- Sharp: child facing the camera at about 2-2.6 m, sitting on the bed frame, turning; adult at about 1.5 m and
+  about 1 m (the new 0.7 and 1.2 m marks helped: this range was soft earlier the same day).
+- Soft 1: kitchen, about 14 s. The adult looked down and to the side; the phone showed "Face turned: holding focus"
+  and held focus 0.812 (1 m, the CHILD's last distance) while she was about 1.5 m away. Cause: the body was only
+  allowed to stand in within 10 s of the last straight-on face, and that face was the child's, 12 s earlier.
+- Soft 2: child at about 68-72 s, phone said 1.4-1.7 m while the framing shows him much nearer: a child's face
+  is smaller than the adult width assumed, so it reads too far and focus lands behind.
+- Expected limits: face nearer than 0.7 m, very fast spins (motion blur).
+- Phone battery was at 5 % (iOS slows down at low battery).
+
+Fixes (DepthTracker):
+- A turned face that is in view now lets the body take over at any time (`headVisible`), starting the hand-off
+  afresh; the "within 1.6x of the last face" limit applies only when that face is recent (< 10 s).
+- No body either: after 2 s turned, the turned face itself is used, scaled by sqrt(cos(yaw)) (at most 20 %
+  nearer), at confidence 0.33 (just above the 0.30 cut-off, so heavy smoothing and little prediction).
+  Heuristic, needs a field check.
+- "Who you're filming: Adult / Child" (Calibrate, and the guided calibration's first screen). Child scales the
+  face width by 0.85 and shoulders by 0.75 (typical proportions, about 6-10 years; starting points). Marks are
+  unchanged; calibrate with Adult when using the laptop face.
