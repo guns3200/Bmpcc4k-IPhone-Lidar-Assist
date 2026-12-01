@@ -452,28 +452,24 @@ struct FlightButtons: View {
 
     var body: some View {
         if flight.isRecording {
-            Button { controller.stopFlightLog() } label: {
-                Label("Stop log", systemImage: "stop.circle.fill").labelStyle(iconsOnly ? AnyLabelStyle(IconOnlyLabelStyle()) : AnyLabelStyle(TitleAndIconLabelStyle()))
-            }
-            .buttonStyle(.bordered).tint(.red)
-            Button { marks += 1; controller.markFlight("mark \(marks)") } label: {
-                Label("Mark", systemImage: "flag.fill").labelStyle(iconsOnly ? AnyLabelStyle(IconOnlyLabelStyle()) : AnyLabelStyle(TitleAndIconLabelStyle()))
-            }
-            .buttonStyle(.bordered)
+            Button { controller.stopFlightLog() } label: { label("Stop log", "stop.circle.fill") }
+                .buttonStyle(.bordered).tint(.red)
+            Button { marks += 1; controller.markFlight("mark \(marks)") } label: { label("Mark", "flag.fill") }
+                .buttonStyle(.bordered)
         } else if !onlyWhileRecording {
-            Button { marks = 0; controller.startFlightLog() } label: {
-                Label("Log", systemImage: "record.circle").labelStyle(iconsOnly ? AnyLabelStyle(IconOnlyLabelStyle()) : AnyLabelStyle(TitleAndIconLabelStyle()))
-            }
-            .buttonStyle(.bordered)
+            Button { marks = 0; controller.startFlightLog() } label: { label("Log", "record.circle") }
+                .buttonStyle(.bordered)
         }
     }
-}
 
-/// Type-erased label style, so one button can switch between icon-only and title + icon.
-struct AnyLabelStyle: LabelStyle {
-    private let make: (Configuration) -> AnyView
-    init<S: LabelStyle>(_ style: S) { make = { AnyView(style.makeBody(configuration: $0)) } }
-    func makeBody(configuration: Configuration) -> some View { make(configuration) }
+    @ViewBuilder
+    private func label(_ title: String, _ icon: String) -> some View {
+        if iconsOnly {
+            Label(title, systemImage: icon).labelStyle(.iconOnly)
+        } else {
+            Label(title, systemImage: icon).lineLimit(1)
+        }
+    }
 }
 
 /// Calibrate → Flight log: start/stop, and the saved logs to share (AirDrop, Files, or upload to Claude).

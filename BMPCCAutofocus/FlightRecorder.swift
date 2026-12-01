@@ -1,4 +1,5 @@
 import Foundation
+import Combine          // ObservableObject / @Published (Foundation alone does not provide them)
 
 /// One line of the flight log: what the phone measured, what the engine made of it, and what was sent to
 /// the lens, all on the same clock (ARFrame timestamps / system uptime). Optional values are left empty.
@@ -29,15 +30,36 @@ struct FlightRow: Equatable {
 
     var csv: String {
         func n(_ v: Double?, _ digits: Int) -> String {
-            guard let v, v.isFinite else { return "" }
+            guard let v = v, v.isFinite else { return "" }
             return String(format: "%.\(digits)f", v)
         }
+        func flag(_ b: Bool) -> String { b ? "1" : "0" }
+        // Built one column at a time: one long array literal of mixed expressions is slow for the compiler.
         // Enough digits that a replay of the log reproduces the app's commands (tools/replay checks this).
-        return [n(t, 4), kind, n(detectMs, 1), n(handoffMs, 1), n(rawM, 4), n(confidence, 3),
-                viaBody ? "1" : "0", lost ? "1" : "0", engineState ?? "", n(smoothedM, 4), n(targetM, 4),
-                n(speedMS, 3), n(tau, 3), n(mapFocus, 5), n(commanded, 5), sent ? "1" : "0", afOn ? "1" : "0",
-                n(lensFocus, 5), n(lensDistanceM, 3), n(bluetoothMs, 1), FlightRow.quote(status)]
-            .joined(separator: ",")
+        var c: [String] = []
+        c.reserveCapacity(21)
+        c.append(n(t, 4))
+        c.append(kind)
+        c.append(n(detectMs, 1))
+        c.append(n(handoffMs, 1))
+        c.append(n(rawM, 4))
+        c.append(n(confidence, 3))
+        c.append(flag(viaBody))
+        c.append(flag(lost))
+        c.append(engineState ?? "")
+        c.append(n(smoothedM, 4))
+        c.append(n(targetM, 4))
+        c.append(n(speedMS, 3))
+        c.append(n(tau, 3))
+        c.append(n(mapFocus, 5))
+        c.append(n(commanded, 5))
+        c.append(flag(sent))
+        c.append(flag(afOn))
+        c.append(n(lensFocus, 5))
+        c.append(n(lensDistanceM, 3))
+        c.append(n(bluetoothMs, 1))
+        c.append(FlightRow.quote(status))
+        return c.joined(separator: ",")
     }
 
     /// CSV-safe text: quoted, inner quotes doubled, line breaks removed.
