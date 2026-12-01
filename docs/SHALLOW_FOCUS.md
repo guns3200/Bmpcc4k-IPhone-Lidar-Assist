@@ -234,3 +234,8 @@ each with an "Add a mark at" button, so a new recommendation costs one mark, not
 **Update:** for a known lens the guided calibration now walks through the extra recommended distances as
 regular steps (Sigma Face: 0.7, 0.9, 1.2, 1.5, 2.5 m, "Mark 1 of 5"...), not as optional add-ons. Plain
 3-mark lenses (Panasonic) are unchanged.
+
+**Crash fix (30 Nov 2026, field):** with 5 Sigma steps, confirming mark 3 crashed the app twice. The mark screen
+showed a distance editor for its step number, and steps 4-5 have no editor (only 3 editable distances), so it
+read past the end of the plan. Now an editor is shown only when the step's distance is one of the three
+editable ones, and every step index is range-checked. Marks confirmed before the crash were already saved.

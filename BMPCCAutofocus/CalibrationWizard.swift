@@ -99,11 +99,12 @@ struct CalibrationWizard: View {
 
     private func distanceEditor(_ index: Int) -> some View {
         // Under 1 m (product work) the stepper moves 2 cm at a time and shows centimetres, plus feet.
-        let d = plan.distances[index]
-        return Stepper(value: Binding(get: { plan.distances[index] }, set: { edit(index, to: $0) }),
+        let k = min(max(index, 0), 2)
+        let d = plan.distances[k]
+        return Stepper(value: Binding(get: { plan.distances[k] }, set: { edit(k, to: $0) }),
                        in: CalibrationPlan.limits, step: d < 1.0 ? 0.02 : 0.1) {
             HStack {
-                Text(CalibrationPlan.labels[index])
+                Text(CalibrationPlan.labels[k])
                 Spacer()
                 Text(d < 1.0 ? String(format: "%.0f cm (%.1f ft)", d * 100, d / 0.3048)
                              : String(format: "%.1f m", d))
@@ -246,12 +247,14 @@ struct CalibrationWizard: View {
     }
 
     private func markStep(_ i: Int) -> some View {
-        let target = targets[i]
+        let target = targets.indices.contains(i) ? targets[i] : (targets.last ?? 1)
         let existing = existingMark(for: i)
         return VStack(alignment: .leading, spacing: 10) {
             Text("Put \(noun) \(distanceText(target)) from the camera's sensor mark (the ⦶ symbol on top of the body). Use a tape measure.")
                 .font(.subheadline)
-            distanceEditor(i)
+            // Only the three editable distances have an editor; a lens's extra distances are fixed steps.
+            // (Showing an editor for step 4 or 5 read past the end of the plan and crashed, 30 Nov 2026.)
+            if let j = planIndex(for: target) { distanceEditor(j) }
             if !plan.isValid {
                 Text(plan.problems().joined(separator: " ")).font(.footnote).foregroundStyle(.orange)
             }
@@ -319,6 +322,7 @@ struct CalibrationWizard: View {
 
     /// The mark (if any) already saved for this step: matched by the distance you confirmed.
     private func existingMark(for i: Int) -> FocusPoint? {
+        guard targets.indices.contains(i) else { return nil }
         let target = targets[i]
         return controller.focusMap.points.first { p in
             guard let c = p.confirmed else { return false }
@@ -472,8 +476,12 @@ struct CalibrationWizard: View {
         case .check: return "Check your setup"
         case .lensTest: return "Test the lens"
         case .mark(let i):
-            return targets.count == 3 ? "\(CalibrationPlan.labels[i]) mark: \(distanceText(targets[i]))"
-                                      : "Mark \(i + 1) of \(targets.count): \(distanceText(targets[i]))"
+            guard targets.indices.contains(i) else { return "Mark" }
+            let where_ = distanceText(targets[i])
+            if targets.count == 3, CalibrationPlan.labels.indices.contains(i) {
+                return "\(CalibrationPlan.labels[i]) mark: \(where_)"
+            }
+            return "Mark \(i + 1) of \(targets.count): \(where_)"
         case .extra: return "Extra mark: \(distanceText(extraDistance))"
         case .done: return "All done"
         }
@@ -500,6 +508,11 @@ struct CalibrationWizard: View {
 
     private func go(_ s: Step) { step = s }
 
+    /// Which of the three editable distances (0 near, 1 middle, 2 far) a step's target is, if any.
+    private func planIndex(for target: Double) -> Int? {
+        plan.distances.firstIndex { abs($0 - target) < 0.0005 }
+    }
+
     private func advance(from i: Int) {
         markMessage = nil
         step = i + 1 < targets.count ? .mark(i + 1) : .done
@@ -508,6 +521,7 @@ struct CalibrationWizard: View {
     /// Only accepts a steady, confident reading. Otherwise says why and lets you try again; nothing
     /// that was already marked is touched.
     private func mark(_ i: Int) {
+        guard targets.indices.contains(i) else { go(.done); return }
         switch controller.markSharp(focus: focus, confirmed: targets[i], requireSteady: true) {
         case .recorded: advance(from: i)
         case .rejected(let why): markMessage = why + " Then tap again."
