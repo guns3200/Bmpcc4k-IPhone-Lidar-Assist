@@ -321,7 +321,11 @@ struct StabilityMonitor {
         for i in 0..<n { for j in (i + 1)..<n where ts[j] != ts[i] { slopes.append((xs[j] - xs[i]) / (ts[j] - ts[i])) } }
         let slope = Self.median(slopes)
         let intercept = Self.median((0..<n).map { xs[$0] - slope * ts[$0] })
-        let scatter = 1.4826 * Self.median((0..<n).map { abs(xs[$0] - (intercept + slope * ts[$0])) }) / med
+        // Spread of the residuals as the interquartile range / 1.349 (same as the standard deviation for normal
+        // noise). The earlier median-absolute-deviation collapsed to 0 when readings flip between two values
+        // and half of them sit exactly on the median (unit test caught it, 30 Nov 2026), calling them steady.
+        let residuals = (0..<n).map { xs[$0] - (intercept + slope * ts[$0]) }
+        let scatter = (Self.quantile(residuals, 0.75) - Self.quantile(residuals, 0.25)) / 1.349 / med
 
         let meanT = ts.reduce(0, +) / Double(n)
         let sxx = ts.reduce(0) { $0 + ($1 - meanT) * ($1 - meanT) }
@@ -337,6 +341,15 @@ struct StabilityMonitor {
         else if drift > max(Self.driftFloor, Self.driftSigmas * driftSE) { r.verdict = .drifting }
         else if conf < Self.minConfidence { r.verdict = .lowConfidence }
         return r
+    }
+
+    /// Quantile with linear interpolation between neighbours (q in 0...1).
+    static func quantile(_ v: [Double], _ q: Double) -> Double {
+        guard !v.isEmpty else { return 0 }
+        let s = v.sorted()
+        let pos = min(max(q, 0), 1) * Double(s.count - 1)
+        let i = Int(pos.rounded(.down)), f = pos - Double(i)
+        return i + 1 < s.count ? s[i] + (s[i + 1] - s[i]) * f : s[i]
     }
 
     static func median(_ v: [Double]) -> Double {

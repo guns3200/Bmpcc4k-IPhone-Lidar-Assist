@@ -403,6 +403,11 @@ final class StabilityMonitorTests: XCTestCase {
         XCTAssertNotEqual(m.assess(now: end).verdict, .ok)
     }
 
+    func testQuantile() {
+        XCTAssertEqual(StabilityMonitor.quantile([1, 2, 3, 4], 0.25), 1.75, accuracy: 1e-12)
+        XCTAssertEqual(StabilityMonitor.quantile([5], 0.75), 5)
+    }
+
     func testJumpyReadingsAreRejected() {
         var m = StabilityMonitor()
         var flip = false
@@ -741,11 +746,15 @@ final class OffsetShiftTests: XCTestCase {
         var lib = ProfileLibrary()
         lib.updateActive(subject: "face") { $0.add(distance: 1.0, focus: 0.4, confirmed: 0.8); $0.add(distance: 3.0, focus: 0.8) }
         lib.updateActive(subject: "object") { $0.add(distance: 0.5, focus: 0.2); $0.add(distance: 0.7, focus: 0.3) }
-        let phoneReading = 1.6                                   // metres the phone measured, before offset
-        let before = lib.active.map(for: "face").focus(forDistance: phoneReading + 0.20)!   // offset 20 cm
+        // At a mark the same phone reading gives exactly the same focus after the shift. Between marks the
+        // curve is interpolated in 1/distance, which a shift in metres bends slightly, so allow 0.02 there
+        // (the test failed at 1e-9 on 30 Nov 2026: 0.667 vs 0.679 halfway across a 1-3 m gap with an 18 cm shift).
+        let face = lib.active.map(for: "face")
+        let atMark = face.focus(forDistance: 1.0)!, between = face.focus(forDistance: 1.8)!
         lib.shiftAllMarks(by: -0.18)                             // offset changed 20 cm -> 2 cm
-        let after = lib.active.map(for: "face").focus(forDistance: phoneReading + 0.02)!
-        XCTAssertEqual(before, after, accuracy: 1e-9)
+        let shifted = lib.active.map(for: "face")
+        XCTAssertEqual(shifted.focus(forDistance: 1.0 - 0.18)!, atMark, accuracy: 1e-9)
+        XCTAssertEqual(shifted.focus(forDistance: 1.8 - 0.18)!, between, accuracy: 0.02)
         XCTAssertEqual(lib.active.map(for: "face").points.first { $0.confirmed != nil }!.confirmed, 0.8)   // tape value kept
         let object = lib.active.map(for: "object").points.map(\.distance).sorted()
         XCTAssertEqual(object[0], 0.32, accuracy: 1e-9)

@@ -219,3 +219,14 @@ used with it (`FocusProfile.lensType`, optional, recorded once) or from the pres
 The guided calibration starts from the lens's distances (unless that preset's plan was edited; edits are now
 kept per preset). Recommended distances with no mark are listed in Calibrate and on the wizard's last screen,
 each with an "Add a mark at" button, so a new recommendation costs one mark, not a recalibration.
+
+## 13. First unit-test run (30 Nov 2026, GitHub Actions, iOS Simulator)
+
+93 tests in 24 suites; 91 passed, 2 failed. All tests added since 29 Nov passed.
+- `StabilityMonitorTests.testJumpyReadingsAreRejected` - **real bug**: readings flipping between two values
+  were called steady, because the median absolute deviation is 0 when half the readings sit on the median.
+  Scatter is now the interquartile range / 1.349 (equal to the old estimate for normal noise). Checked with a
+  Python mirror: steady 0.4 % -> ok, walking -> drifting, flip-flop 42 % -> unstable.
+- `OffsetShiftTests` - **test was wrong**: shifting marks in metres keeps focus exact at the marks, but the
+  curve between them is interpolated in 1/distance, so it moves slightly (0.012 halfway across a 1-3 m gap for
+  an 18 cm shift). The test now checks exact at marks and within 0.02 between them.
