@@ -441,6 +441,88 @@ struct DiagnosticsSection: View {
     }
 }
 
+/// Record button for the flight log, plus a Mark button while recording (tap at the clap, or at the start
+/// of each move, so the log lines up with the footage).
+struct FlightButtons: View {
+    let controller: FocusController
+    @ObservedObject var flight: FlightRecorder
+    var iconsOnly = false
+    var onlyWhileRecording = false
+    @State private var marks = 0
+
+    var body: some View {
+        if flight.isRecording {
+            Button { controller.stopFlightLog() } label: {
+                Label("Stop log", systemImage: "stop.circle.fill").labelStyle(iconsOnly ? AnyLabelStyle(IconOnlyLabelStyle()) : AnyLabelStyle(TitleAndIconLabelStyle()))
+            }
+            .buttonStyle(.bordered).tint(.red)
+            Button { marks += 1; controller.markFlight("mark \(marks)") } label: {
+                Label("Mark", systemImage: "flag.fill").labelStyle(iconsOnly ? AnyLabelStyle(IconOnlyLabelStyle()) : AnyLabelStyle(TitleAndIconLabelStyle()))
+            }
+            .buttonStyle(.bordered)
+        } else if !onlyWhileRecording {
+            Button { marks = 0; controller.startFlightLog() } label: {
+                Label("Log", systemImage: "record.circle").labelStyle(iconsOnly ? AnyLabelStyle(IconOnlyLabelStyle()) : AnyLabelStyle(TitleAndIconLabelStyle()))
+            }
+            .buttonStyle(.bordered)
+        }
+    }
+}
+
+/// Type-erased label style, so one button can switch between icon-only and title + icon.
+struct AnyLabelStyle: LabelStyle {
+    private let make: (Configuration) -> AnyView
+    init<S: LabelStyle>(_ style: S) { make = { AnyView(style.makeBody(configuration: $0)) } }
+    func makeBody(configuration: Configuration) -> some View { make(configuration) }
+}
+
+/// Calibrate → Flight log: start/stop, and the saved logs to share (AirDrop, Files, or upload to Claude).
+struct FlightLogSection: View {
+    let controller: FocusController
+    @ObservedObject var flight: FlightRecorder
+    @State private var logs: [URL] = FlightRecorder.savedLogs()
+
+    var body: some View {
+        Section {
+            if flight.isRecording {
+                Label("Recording: \(flight.rowCount) lines", systemImage: "record.circle.fill").foregroundStyle(.red)
+                Button("Stop recording", role: .destructive) { controller.stopFlightLog(); refresh() }
+            } else {
+                Button("Start recording") { controller.startFlightLog(); refresh() }
+            }
+            ForEach(logs.prefix(8), id: \.self) { url in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(url.deletingPathExtension().lastPathComponent).font(.footnote).monospacedDigit()
+                        Text(Self.size(of: url)).font(.caption2).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    ShareLink(item: url) { Image(systemName: "square.and.arrow.up") }
+                        .disabled(flight.isRecording && url == flight.lastFile)
+                }
+                .swipeActions {
+                    if !(flight.isRecording && url == flight.lastFile) {
+                        Button("Delete", role: .destructive) { FlightRecorder.delete(url); refresh() }
+                    }
+                }
+            }
+        } header: {
+            Text("Flight log")
+        } footer: {
+            Text("Records every reading, what the engine made of it and every focus command, with exact timing, to a file you can share. Start it before a test, tap Mark at the clap and at each move, then share the file with the camera clip. Also on the main screen (Log). Keeps the last \(FlightRecorder.keepFiles) logs; stops by itself after 60 minutes.")
+        }
+        .onAppear(perform: refresh)
+        .onChange(of: flight.isRecording) { _ in refresh() }
+    }
+
+    private func refresh() { logs = FlightRecorder.savedLogs() }
+
+    private static func size(of url: URL) -> String {
+        let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
+}
+
 /// Reports a view's height up to SidePanel. (Outside SidePanel because generic types cannot hold static stored properties.)
 private struct PanelHeightKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
@@ -479,6 +561,7 @@ struct HiddenHUD: View {
                 if controller.warning != nil || controller.camera.lastError != nil {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 }
+                FlightButtons(controller: controller, flight: controller.flight, iconsOnly: true, onlyWhileRecording: true)
             }
             .font(.footnote)
             .padding(.horizontal, 10).padding(.vertical, 6)
@@ -680,6 +763,7 @@ struct BottomBar: View {
                 Button { tracker.clearTarget() } label: { buttonLabel("Centre", "scope", iconsOnly) }
                     .buttonStyle(.bordered)
             }
+            FlightButtons(controller: controller, flight: controller.flight, iconsOnly: iconsOnly)
         }
         .controlSize(compact ? .small : .regular)
         .fixedSize()
@@ -971,6 +1055,7 @@ struct CalibrationSheet: View {
 
                 ShallowFocusSection(controller: controller)
                 DiagnosticsSection(controller: controller, camera: camera)
+                FlightLogSection(controller: controller, flight: controller.flight)
             }
             .navigationTitle("Calibrate")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }

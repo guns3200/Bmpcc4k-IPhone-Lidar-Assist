@@ -1068,3 +1068,49 @@ final class PersonAndTurnedFaceTests: XCTestCase {
         XCTAssertGreaterThan(DepthTracker.turnedFaceConfidence, EngineParams().minConfidence)
     }
 }
+
+// MARK: - Flight recorder
+
+final class FlightRecorderTests: XCTestCase {
+    func testRowColumnsMatchHeaderAndEmptiesAreBlank() {
+        let row = FlightRow(t: 1.2345, rawM: 1.5, confidence: 0.8, engineState: "tracking", commanded: 0.6391,
+                            sent: true, afOn: true, status: "Following face")
+        let cols = row.csv.split(separator: ",", omittingEmptySubsequences: false)
+        XCTAssertEqual(cols.count, FlightRow.header.split(separator: ",").count)
+        XCTAssertEqual(cols[0], "1.2345")   // a tenth of a millisecond, so replays line up exactly
+        XCTAssertEqual(cols[2], "")         // detect_ms missing -> blank, not 0
+        XCTAssertEqual(cols[14], "0.63910")
+        XCTAssertEqual(cols[15], "1")
+    }
+
+    func testStatusIsQuotedSafely() {
+        XCTAssertEqual(FlightRow.quote("Face lost, following \"body\"\nnow"), "\"Face lost, following \"\"body\"\" now\"")
+    }
+
+    func testFileNamesSortByTime() {
+        let a = FlightRecorder.fileName(for: Date(timeIntervalSince1970: 1_800_000_000))
+        let b = FlightRecorder.fileName(for: Date(timeIntervalSince1970: 1_800_000_060))
+        XCTAssertTrue(a.hasPrefix("flight-") && a.hasSuffix(".csv"))
+        XCTAssertLessThan(a, b)
+    }
+
+    func testRecordsAndWritesAFile() {
+        let rec = FlightRecorder()
+        rec.start(header: ["test"])
+        XCTAssertTrue(rec.isRecording)
+        rec.log(FlightRow(t: 0, rawM: 1.0, status: "a"), at: 100.0)
+        rec.log(FlightRow(t: 0, rawM: 1.1, status: "b"), at: 100.05)
+        rec.stop()
+        let url = rec.lastFile!
+        let exp = expectation(description: "flushed")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { exp.fulfill() }
+        wait(for: [exp], timeout: 2)
+        let text = try! String(contentsOf: url)
+        let lines = text.split(separator: "\n")
+        XCTAssertEqual(lines.first, "# test")
+        XCTAssertEqual(String(lines[1]), FlightRow.header)
+        XCTAssertTrue(lines[2].hasPrefix("0.0000,reading"))
+        XCTAssertTrue(lines[3].hasPrefix("0.0500,reading"))
+        FlightRecorder.delete(url)
+    }
+}

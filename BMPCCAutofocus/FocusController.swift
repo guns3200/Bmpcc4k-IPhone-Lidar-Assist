@@ -15,8 +15,13 @@ final class FocusController: ObservableObject {
     let tracker = DepthTracker()
 
     @Published var autofocusOn = false {
-        didSet { if autofocusOn { snapOnNextUpdate = true } }
+        didSet {
+            if autofocusOn { snapOnNextUpdate = true }
+            if autofocusOn != oldValue { flight.event(autofocusOn ? "AF on" : "AF off", afOn: autofocusOn) }
+        }
     }
+    /// Flight log of the whole pipeline (Diagnostics, or the record button). Off unless started.
+    let flight = FlightRecorder()
     @Published private(set) var library: ProfileLibrary
     /// Set when the camera connects for the first time this run, or comes back after being away long
     /// enough to have been switched off. AF is paused and the main screen offers a quick focus check.
@@ -254,7 +259,14 @@ final class FocusController: ObservableObject {
     private func ingest(_ m: FocusReading) {
         if m.lost { engine.reset(); stability.reset() }
         if bodyLearning != nil { learnStep(m) }
-        if useNewEngine { ingestEngine(m) } else { ingestClassic(distance: m.distance, time: m.time) }
+        if useNewEngine { ingestEngine(m) } else {
+            ingestClassic(distance: m.distance, time: m.time)
+            if flight.isRecording {
+                flight.log(FlightRow(t: 0, rawM: m.distance.map { $0 + offsetCm / 100.0 }, confidence: m.confidence,
+                                     viaBody: m.viaBody, lost: m.lost, engineState: "classic",
+                                     commanded: commandedFocus, afOn: autofocusOn, status: tracker.status), at: m.time)
+            }
+        }
     }
 
     private func ingestEngine(_ m: FocusReading) {
@@ -279,6 +291,7 @@ final class FocusController: ObservableObject {
         let ego = (useCameraMotion && z != nil) ? m.egoForwardSpeed * engine.x * engine.x : 0
         guard let out = engine.update(time: m.time, z: z, confidence: m.confidence, slope: slope, egoRate: ego) else {
             clearEstimate("Subject lost: holding focus.")     // nothing to show: never leave an old number up as if live
+            logFlight(m, ingestedAt: ingestedAt, out: nil, mapFocus: nil, sent: false)
             return
         }
 
@@ -288,7 +301,10 @@ final class FocusController: ObservableObject {
         publish(out, outside: outside, map: map, viaBody: m.viaBody)
 
         sampleSync()
-        guard autofocusOn, let mapTarget = map.focus(forInverseDistance: out.target) else { return }
+        guard autofocusOn, let mapTarget = map.focus(forInverseDistance: out.target) else {
+            logFlight(m, ingestedAt: ingestedAt, out: out, mapFocus: map.focus(forInverseDistance: out.target), sent: false)
+            return
+        }
         let range = Self.safeFocusRange(marks: focusMap, anchorOn: activeProfile.anchorEnabled)
         let target = min(max(mapTarget + (autoSync ? syncOffset : 0), range.lowerBound), range.upperBound)
         if snapOnNextUpdate {
@@ -298,7 +314,11 @@ final class FocusController: ObservableObject {
             commandedFocus = driver.command
         }
         // A lost subject holds focus; it never wanders off on a stale prediction.
-        if out.state == .lost { record(m, ingestedAt: ingestedAt, out: out, sent: false); return }
+        if out.state == .lost {
+            record(m, ingestedAt: ingestedAt, out: out, sent: false)
+            logFlight(m, ingestedAt: ingestedAt, out: out, mapFocus: mapTarget, sent: false)
+            return
+        }
         commandedFocus = driver.step(target: target, dt: dt, maxSpeed: maxSpeed, deadZone: deadZone)
         var sent = false
         if abs(commandedFocus - lastSent) >= 0.0015 {
@@ -308,6 +328,91 @@ final class FocusController: ObservableObject {
             sent = true
         }
         record(m, ingestedAt: ingestedAt, out: out, sent: sent)
+        logFlight(m, ingestedAt: ingestedAt, out: out, mapFocus: mapTarget, sent: sent)
+    }
+
+    // MARK: - Flight log
+
+    /// One row per reading while the flight recorder is on. Cheap when it is off.
+    private func logFlight(_ m: FocusReading, ingestedAt: TimeInterval, out: EngineOutput?, mapFocus: Double?, sent: Bool) {
+        guard flight.isRecording else { return }
+        func metres(_ inverse: Double?) -> Double? { inverse.flatMap { $0 > 0 ? 1.0 / $0 : nil } }
+        var row = FlightRow(t: 0)
+        row.detectMs = m.detectedAt > 0 ? (m.detectedAt - m.time) * 1000 : nil
+        row.handoffMs = m.detectedAt > 0 ? (ingestedAt - m.detectedAt) * 1000 : nil
+        row.rawM = m.distance.map { max(0.15, $0 + offsetCm / 100.0) }
+        row.confidence = m.confidence
+        row.viaBody = m.viaBody
+        row.lost = m.lost
+        row.engineState = out?.state.rawValue
+        row.smoothedM = metres(out?.smoothed)
+        row.targetM = metres(out?.target)
+        row.speedMS = engine.ready ? engine.radialSpeed : nil
+        row.tau = engine.lastTau
+        row.mapFocus = mapFocus
+        row.commanded = commandedFocus
+        row.sent = sent
+        row.afOn = autofocusOn
+        row.lensFocus = camera.reportedFocus
+        row.lensDistanceM = lensReportedMetres.map { $0.isFinite ? $0 : 1000 }
+        row.bluetoothMs = camera.writeRoundTrips.last.map { $0 * 1000 }
+        row.status = tracker.status
+        flight.log(row, at: m.time)
+    }
+
+    /// The setup at the start of a log: everything needed to read or replay it later.
+    func flightHeader() -> [String] {
+        // Built line by line: one big array literal of interpolated strings is slow for the compiler.
+        let p = activeProfile
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        let focal: String = p.focalLengthMM.map { "\($0)" } ?? "?"
+        let lensName: String = p.lensType ?? camera.reportedLensType ?? "?"
+        var shallowText = "off"
+        if let sh = p.shallow {
+            shallowText = String(format: "on=%@ settle=%.2f prediction=%.0fms fade=%@",
+                                 sh.enabled ? "yes" : "no", sh.settle, sh.predictionMs,
+                                 sh.fadePredictionWhenSlowing ? "yes" : "no")
+        }
+        var closestText = "not set"
+        if let c = p.effectiveClosestFocus { closestText = String(format: "%.2f m", c) }
+        var lines: [String] = []
+        lines.append("BMPCC Autofocus flight log")
+        lines.append("started: " + ISO8601DateFormatter().string(from: Date()))
+        lines.append("app: \(version) (\(build))")
+        lines.append("phone: \(Self.deviceModel()), LiDAR: \(tracker.hasLiDAR)")
+        lines.append("preset: \(p.name), focal: \(focal) mm, lens reported: \(lensName)")
+        lines.append("mode: \(tracker.subject.rawValue), person: \(tracker.person.rawValue), width: \(tracker.assumedWidthCm) cm")
+        lines.append(String(format: "offset: %.1f cm, smoothing: %.2f s, max speed: %.2f/s, dead zone: %.4f",
+                            offsetCm, smoothing, maxSpeed, deadZone))
+        lines.append("predictive: \(predictiveFocus), new engine: \(useNewEngine), camera motion: \(useCameraMotion), auto-sync: \(autoSync)")
+        lines.append("shallow: " + shallowText)
+        lines.append("closest focus: \(closestText), anchor: \(p.anchorEnabled)")
+        let range = Self.safeFocusRange(marks: focusMap, anchorOn: p.anchorEnabled)
+        lines.append(String(format: "safe focus range: %.3f-%.3f", range.lowerBound, range.upperBound))
+        let marks = focusMap.points.sorted { $0.distance < $1.distance }.map { pt -> String in
+            var s = String(format: "%.3f m -> %.4f", pt.distance, pt.focus)
+            if let c = pt.confirmed { s += String(format: " (tape %.2f)", c) }
+            if let l = pt.lensReported { s += String(format: " lens %.3f", l) }
+            return s
+        }
+        lines.append("marks (\(tracker.subject.rawValue)): " + (marks.isEmpty ? "none" : marks.joined(separator: "; ")))
+        lines.append("columns: times in ms on the frame clock; raw_m includes the offset; focus values 0-1")
+        return lines
+    }
+
+    func startFlightLog() { flight.start(header: flightHeader()); flight.event("recording started", afOn: autofocusOn) }
+    func stopFlightLog() { flight.event("recording stopped", afOn: autofocusOn); flight.stop() }
+    /// A user mark in the log (for example the clap, or the start of a move).
+    func markFlight(_ text: String = "mark") { flight.event(text, kind: "mark", afOn: autofocusOn) }
+
+    static func deviceModel() -> String {
+        var info = utsname()
+        uname(&info)
+        return withUnsafeBytes(of: &info.machine) { raw in
+            String(decoding: raw.prefix(while: { $0 != 0 }), as: UTF8.self)
+        }
     }
 
     /// The engine settings for the active lens: standard (unchanged), or Shallow Focus Mode when it is on
@@ -416,6 +521,7 @@ final class FocusController: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 2.0) { [weak self] in
                 guard let self else { return }
                 self.manualFocus(v)
+                self.flight.event(String(format: "step test command %d: %.4f", i + 1, v), afOn: self.autofocusOn)
                 self.stepFlash = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.stepFlash = false }
                 if i == values.count - 1 { self.stepTestRunning = false }
@@ -555,6 +661,7 @@ final class FocusController: ObservableObject {
             $0.add(distance: d, focus: focus, confirmed: confirmed, quality: quality, lensReported: lens)
         }
         clearSync()      // the marks changed: estimate the slide again from scratch
+        flight.event(String(format: "mark saved: %.3f m -> %.4f", d, focus), afOn: autofocusOn)
         persist()
         return .recorded(distance: d)
     }
@@ -628,6 +735,7 @@ final class FocusController: ObservableObject {
 
     private func cameraStateChanged(_ state: BMDCamera.State) {
         let now = ProcessInfo.processInfo.systemUptime
+        flight.event("camera: \(state)", afOn: autofocusOn)
         if state == .connected {
             let away: TimeInterval? = hasConnectedThisRun ? (disconnectedAt.map { now - $0 } ?? 0) : nil
             if Self.reconnectNeedsCheck(awayFor: away,
@@ -717,6 +825,7 @@ final class FocusController: ObservableObject {
     /// Slides every mode's marks in the active preset by the plan's delta. Undo puts them back.
     func applyResync(_ plan: ResyncPlan) {
         resyncUndo = library.active
+        flight.event(String(format: "re-sync at %.2f m: %+.4f", plan.distance, plan.delta), afOn: autofocusOn)
         library.shiftActiveFocus(by: plan.delta)
         clearSync()
         persist()
@@ -758,7 +867,10 @@ final class FocusController: ObservableObject {
 
     func selectProfile(_ id: UUID) {
         guard library.profiles.contains(where: { $0.id == id }) else { return }
-        if id != library.activeID { resyncUndo = nil; clearSync() }
+        if id != library.activeID {
+            resyncUndo = nil; clearSync()
+            flight.event("preset: " + (library.profiles.first { $0.id == id }?.name ?? "?"), afOn: autofocusOn)
+        }
         library.activeID = id
         persist()
     }

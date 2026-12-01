@@ -1,0 +1,5 @@
+{
+  "about": "Benchmark reel: real flight logs (with their camera clips checked) that every engine change is replayed against. Add a scene by copying its log into this folder and adding an entry. Mark 2-3 scenes as holdout and never tune settings by looking at them.",
+  "tolerance": {"in_dof_points": 2.0, "moving_points": 3.0, "stuck_s": 0.5, "hunt_rel": 0.25},
+  "scenes": []
+}

@@ -262,3 +262,42 @@ Fixes (DepthTracker):
 - "Who you're filming: Adult / Child" (Calibrate, and the guided calibration's first screen). Child scales the
   face width by 0.85 and shoulders by 0.75 (typical proportions, about 6-10 years; starting points). Marks are
   unchanged; calibrate with Adult when using the laptop face.
+
+## 15. Flight recorder (1 Dec 2026)
+
+`FlightRecorder` writes a CSV per session to Documents/FlightLogs (last 20 kept, auto-stop after 60 min, buffered
+writes every 2 s on a background queue). Header lines (`# ...`) record the full setup: preset, lens, mode,
+person, offset, smoothing, speed, dead zone, Shallow settings, closest focus, safe focus range, and every mark of
+the current mode. One row per reading: frame time, detection and hand-off delay, raw distance (with offset),
+confidence, via body, lost, engine state, smoothed/target distance, speed, tau, the curve's focus, commanded
+focus, whether a command was sent, AF on, lens-reported focus and distance, Bluetooth round trip, tracker status.
+Event rows: AF on/off, re-sync, preset change, marks saved, camera connect/disconnect, each step-test command.
+Mark rows: the user's "Mark" button (clap, start of each move).
+
+UI: "Log" on the main screen (then "Stop log" and "Mark"), the same in the hidden-panel HUD while recording,
+and Calibrate → Flight log (start/stop, share via the iOS share sheet, swipe to delete).
+
+`tools/flightlog/analyze.py`: timing medians, readings/s, confidence/body/lost shares, events, and stretches where
+focus was held while the distance changed (the kitchen pattern). Self-tested on a synthetic log.
+
+## 16. Flight-log replay and benchmark reel (1 Dec 2026)
+
+`tools/replay/` (see its README). Real sessions recorded with the flight recorder are replayed through
+`pipeline.py`, a line-for-line port of the current engine, driver, calibration curve and controller wiring.
+- **Mirror check:** replayed with the logged settings, the port must reproduce the commands the app recorded
+  (the log now stores 4-5 decimals so it can). A mismatch flags the comparison as unreliable.
+- **Reference distance:** two-sided robust smoother over the raw readings (Hampel outlier rejection, local
+  linear fit, 0.15 s Gaussian), unknown in gaps.
+- **Lens model:** logged detection + hand-off delay, half the logged Bluetooth round trip, ASSUMED adapter delay
+  (30 ms) and lens lag (100 ms) until the step test measures them.
+- **Scores:** time in the depth of field (overall / moving / still), median error in DOF units, stuck focus
+  (> 2 DOF for >= 1 s), hunting while still, lag, commands per second. `--try` compares settings; `--plot`.
+- **Bench:** `bench/manifest.json` + `baseline.json`; flags regressions beyond tolerance and exits 1; holdout
+  scenes reported separately.
+- **Self-test (synthetic logs with known truth), all passing:** port = reference model (0 difference); mirror
+  check p95 0.00001; reference distance within 10-17 % of the half DOF; reference-based scores within 0.3-1.6
+  points of truth-based scores; slower settings lag more (280 vs 490 ms); stuck focus detected (3.9 s) in a
+  recorded session and not in its replay; the bench passes an unchanged engine and flags a crippled one.
+- **Swift side:** `ReplayMirrorTests` (generated) feeds a 16 s session covering every branch of the wiring
+  through the real Swift code and must match the port to 1e-6; it runs with the other unit tests in CI.
+- **Limits:** tracking only; distance bias and calibration errors are invisible to it; footage stays the judge.
