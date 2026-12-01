@@ -28,14 +28,48 @@ final class FocusController: ObservableObject {
     @Published var needsFocusCheck = false
     private var disconnectedAt: TimeInterval?
     private var hasConnectedThisRun = false
+    /// When the current connection started, and whether it counted as a (re)start that needs a focus check.
+    /// Kept so a preset that becomes active just AFTER connecting (switched by the reported focal length, or
+    /// picked by hand) is still checked. Field, 1 Dec: the prompt stopped appearing because the check only
+    /// looked at whichever preset happened to be active at the moment of connection.
+    private var connectedAt: TimeInterval?
+    private var connectionWasRestart = false
+    private var askedThisConnection: Set<UUID> = []
+    /// This mode's own saved marks on the active preset (what Calibrate lists and edits).
     var focusMap: FocusMap { library.active.map(for: tracker.subject.rawValue) }
 
-    /// The curve the live loop focuses with: this mode's marks plus, when enabled, the lens's closest
+    /// Learned from any preset that has Face AND Body marks (see BodyFromFace): how this person's body
+    /// reading relates to their face reading. Lens-independent, so every lens benefits. Recomputed whenever
+    /// marks or the offset change; nil until a Body calibration exists on some lens.
+    @Published private(set) var bodyRatio: BodyRatio?
+
+    /// Body mode on a lens with Face marks but fewer than 2 Body marks: a Body curve worked out from this
+    /// lens's Face marks and `bodyRatio`. nil otherwise. Never saved; real Body marks always win.
+    var derivedBodyCurve: FocusMap? {
+        guard tracker.subject == .body, !focusMap.isUsable, let r = bodyRatio else { return nil }
+        let face = activeProfile.map(for: "face")
+        guard face.isUsable else { return nil }
+        let curve = BodyFromFace.derivedBodyMap(face: face, ratio: r.ratio, offsetM: offsetCm / 100.0)
+        return curve.isUsable ? curve : nil
+    }
+
+    /// The curve the live loop uses for the current mode: this mode's marks, or the derived Body curve.
+    /// Decides whether AF is allowed, the safe focus range, Re-sync and the flight log's marks.
+    var focusCurve: FocusMap { focusMap.isUsable ? focusMap : (derivedBodyCurve ?? focusMap) }
+
+    /// One line for the UI when the Body curve is borrowed from the Face marks; nil otherwise.
+    var derivedBodyNote: String? {
+        // Where it was learned is kept in the flight log, not on screen.
+        guard derivedBodyCurve != nil else { return nil }
+        return "Ready: Body uses your Face marks. Add Body marks only if far shots look soft."
+    }
+
+    /// The curve the live loop focuses with: `focusCurve` plus, when enabled, the lens's closest
     /// focus as a fixed near point, so nearer than the nearest mark it heads for the lens's real limit
-    /// instead of guessing. `focusMap` (marks only) still decides whether AF is allowed and what is listed.
+    /// instead of guessing.
     var focusMapForFocusing: FocusMap {
         let p = library.active
-        let marks = p.map(for: tracker.subject.rawValue)
+        let marks = focusCurve
         guard p.anchorEnabled, let closest = p.effectiveClosestFocus else { return marks }
         return marks.anchoredNear(at: closest)
     }
@@ -178,6 +212,8 @@ final class FocusController: ObservableObject {
     init() {
         library = ProfileStore.load()
         tracker.onMeasurement = { [weak self] m in self?.ingest(m) }
+        tracker.onWidthChanged = { [weak self] subject, old, new in self?.widthChanged(subject: subject, from: old, to: new) }
+        refreshBodyRatio()
         camera.$reportedZoomMM
             .receive(on: DispatchQueue.main)
             .sink { [weak self] mm in self?.zoomChanged(mm) }
@@ -305,7 +341,7 @@ final class FocusController: ObservableObject {
             logFlight(m, ingestedAt: ingestedAt, out: out, mapFocus: map.focus(forInverseDistance: out.target), sent: false)
             return
         }
-        let range = Self.safeFocusRange(marks: focusMap, anchorOn: activeProfile.anchorEnabled)
+        let range = Self.safeFocusRange(marks: focusCurve, anchorOn: activeProfile.anchorEnabled)
         let target = min(max(mapTarget + (autoSync ? syncOffset : 0), range.lowerBound), range.upperBound)
         if snapOnNextUpdate {
             snapOnNextUpdate = false
@@ -389,9 +425,15 @@ final class FocusController: ObservableObject {
         lines.append("predictive: \(predictiveFocus), new engine: \(useNewEngine), camera motion: \(useCameraMotion), auto-sync: \(autoSync)")
         lines.append("shallow: " + shallowText)
         lines.append("closest focus: \(closestText), anchor: \(p.anchorEnabled)")
-        let range = Self.safeFocusRange(marks: focusMap, anchorOn: p.anchorEnabled)
+        let curve = focusCurve
+        let range = Self.safeFocusRange(marks: curve, anchorOn: p.anchorEnabled)
         lines.append(String(format: "safe focus range: %.3f-%.3f", range.lowerBound, range.upperBound))
-        let marks = focusMap.points.sorted { $0.distance < $1.distance }.map { pt -> String in
+        if let r = bodyRatio {
+            lines.append(String(format: "body ratio: %.4f from %@ (%d of %d marks, spread %.3f)%@", r.ratio,
+                                r.sources.joined(separator: " + "), r.samples, r.checked, r.spread,
+                                derivedBodyCurve != nil ? ", body curve derived from face marks" : ""))
+        }
+        let marks = curve.points.sorted { $0.distance < $1.distance }.map { pt -> String in
             var s = String(format: "%.3f m -> %.4f", pt.distance, pt.focus)
             if let c = pt.confirmed { s += String(format: " (tape %.2f)", c) }
             if let l = pt.lensReported { s += String(format: " lens %.3f", l) }
@@ -595,7 +637,7 @@ final class FocusController: ObservableObject {
         if let d = distance { if abs(d - shown) / shown > 0.01 { distance = shown } } else { distance = shown }
         stability.add(time: time, inverse: 1.0 / metres, confidence: 0.8)
 
-        guard autofocusOn, let target = focusMap.focus(forInverseDistance: filtered) else { return }
+        guard autofocusOn, let target = focusCurve.focus(forInverseDistance: filtered) else { return }
 
         if snapOnNextUpdate {
             snapOnNextUpdate = false
@@ -695,7 +737,8 @@ final class FocusController: ObservableObject {
 
     /// Recommended calibration distances for the active preset and a mode; nil = general defaults.
     func recommendation(for subject: Subject) -> LensRecommendation? {
-        LensRecommendations.recommendation(for: activeLens, mode: subject.rawValue)
+        LensRecommendations.recommendation(for: activeLens, mode: subject.rawValue,
+                                           shallow: activeProfile.shallow?.enabled == true)
     }
 
     /// Recommended distances the current mode has no mark at yet.
@@ -738,17 +781,62 @@ final class FocusController: ObservableObject {
         flight.event("camera: \(state)", afOn: autofocusOn)
         if state == .connected {
             let away: TimeInterval? = hasConnectedThisRun ? (disconnectedAt.map { now - $0 } ?? 0) : nil
+            connectionWasRestart = Self.reconnectNeedsCheck(awayFor: away, presetWantsCheck: true, hasMarks: true)
+            connectedAt = now
+            askedThisConnection = []
             if Self.reconnectNeedsCheck(awayFor: away,
                                         presetWantsCheck: activeProfile.checkOnConnect ?? true,
-                                        hasMarks: focusMap.isUsable) {
-                autofocusOn = false          // never resume on a scale that may have slid
-                needsFocusCheck = true
+                                        hasMarks: focusCurve.isUsable) {
+                askFocusCheck()
             }
             hasConnectedThisRun = true
             disconnectedAt = nil
-        } else if hasConnectedThisRun, disconnectedAt == nil {
-            disconnectedAt = now
+        } else {
+            connectedAt = nil
+            if hasConnectedThisRun, disconnectedAt == nil { disconnectedAt = now }
         }
+    }
+
+    /// How long after connecting a preset switch still counts as part of starting up (the camera reports
+    /// the focal length a moment after connecting, and the matching preset is selected then).
+    static let presetSwitchWindow: TimeInterval = 20
+
+    /// Whether switching to a preset shortly after connecting should ask for a focus check. Pure, unit-tested.
+    static func presetSwitchNeedsCheck(sinceConnect: TimeInterval?, connectionWasRestart: Bool,
+                                       presetWantsCheck: Bool, hasMarks: Bool, alreadyAsked: Bool) -> Bool {
+        guard let since = sinceConnect, since <= presetSwitchWindow,
+              connectionWasRestart, presetWantsCheck, hasMarks, !alreadyAsked else { return false }
+        return true
+    }
+
+    private func askFocusCheck() {
+        autofocusOn = false                  // never resume on a scale that may have slid
+        askedThisConnection.insert(library.activeID)
+        needsFocusCheck = true
+        flight.event("focus check asked: " + activeProfile.name, afOn: false)
+    }
+
+    private func presetBecameActive() {
+        let now = ProcessInfo.processInfo.systemUptime
+        if Self.presetSwitchNeedsCheck(sinceConnect: connectedAt.map { now - $0 },
+                                       connectionWasRestart: connectionWasRestart,
+                                       presetWantsCheck: activeProfile.checkOnConnect ?? true,
+                                       hasMarks: focusCurve.isUsable,
+                                       alreadyAsked: askedThisConnection.contains(library.activeID)) {
+            askFocusCheck()
+        }
+    }
+
+    /// "Ask for a focus check when the camera connects" for the active preset (on unless turned off).
+    var askFocusCheckOnConnect: Bool {
+        get { activeProfile.checkOnConnect ?? true }
+        set { library.setActiveCheckOnConnect(newValue); persist(); objectWillChange.send() }
+    }
+
+    /// Opens the quick focus check by hand (button on the main screen).
+    func openFocusCheck() {
+        autofocusOn = false
+        needsFocusCheck = true
     }
 
     /// "Don't ask for this lens" on the focus-check prompt.
@@ -807,7 +895,7 @@ final class FocusController: ObservableObject {
     /// Checks whether "the subject is sharp at `focus` right now" can re-sync the marks. Needs a steady,
     /// confident reading inside the calibrated range of the current mode. Changes nothing.
     func resyncCheck(focus: Double) -> ResyncCheck {
-        let map = focusMap
+        let map = focusCurve
         guard map.isUsable else { return .rejected("This mode needs at least two marks first.") }
         let reading = calibrationReading()
         guard reading.isGood, let d = reading.distance else { return .rejected(reading.advice) }
@@ -871,8 +959,10 @@ final class FocusController: ObservableObject {
             resyncUndo = nil; clearSync()
             flight.event("preset: " + (library.profiles.first { $0.id == id }?.name ?? "?"), afOn: autofocusOn)
         }
+        let changed = id != library.activeID
         library.activeID = id
         persist()
+        if changed { presetBecameActive() }
     }
 
     func addProfile(name: String, focalLengthMM: Int?) {
@@ -1151,6 +1241,27 @@ final class FocusController: ObservableObject {
     private func persist() {
         ProfileStore.save(library)
         lastSaved = Date()
+        refreshBodyRatio()
+    }
+
+    /// Re-learns the person's body-to-face ratio from all presets and hands it to the tracker.
+    private func refreshBodyRatio() {
+        let r = BodyFromFace.ratio(from: library.profiles, offsetM: offsetCm / 100.0)
+        if r != bodyRatio { bodyRatio = r }
+        tracker.setBodyRatioHint(r?.ratio)
+    }
+
+    /// Face and Body widths are the filmed person's real size. Changing one re-expresses that mode's marks on
+    /// EVERY preset so each lens focuses exactly as before for the same person. (Before: "fix size" while
+    /// calibrating a new lens changed the shared width and quietly shifted every other lens's curve.)
+    /// Object and animal widths describe whatever is in front of the camera today, so those marks stay.
+    private func widthChanged(subject: Subject, from old: Double, to new: Double) {
+        guard subject == .face || subject == .body, old > 0, new > 0, abs(new / old - 1) > 1e-6 else { return }
+        library.scaleAllMarks(subject: subject.rawValue, by: new / old, offsetM: offsetCm / 100.0)
+        persist()
+        engine.reset(); stability.reset()
+        flight.event(String(format: "%@ width %.1f -> %.1f cm: %@ marks re-expressed on every preset (same focus)",
+                            subject.rawValue, old, new, subject.rawValue), afOn: autofocusOn)
     }
 }
 

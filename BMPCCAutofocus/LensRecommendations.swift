@@ -28,8 +28,21 @@ enum LensRecommendations {
         return .unknown
     }
 
-    /// nil = no lens-specific advice; the general per-mode defaults apply.
-    static func recommendation(for lens: Lens, mode: String) -> LensRecommendation? {
+    /// nil = no advice; the general per-mode defaults apply.
+    ///
+    /// A known lens gets its own field-tested distances. ANY other lens with Shallow Focus on gets the plan
+    /// proven on the Sigma at f/2.0: what made it work (more marks where focus changes fastest, close up)
+    /// comes from the thin depth of field, not from that particular lens. So a future fast lens starts from
+    /// what was learned instead of from scratch.
+    static func recommendation(for lens: Lens, mode: String, shallow: Bool = false) -> LensRecommendation? {
+        if let own = known(lens, mode: mode) { return own }
+        guard shallow, lens != .sigma1835OnBooster, let proven = known(.sigma1835OnBooster, mode: mode) else { return nil }
+        return LensRecommendation(main: proven.main, extras: proven.extras,
+                                  note: "Shallow depth of field: the marks that worked on the Sigma 18-35 at f/2.0. " + proven.note)
+    }
+
+    /// Field-tested advice for one known lens; nil when there is none.
+    private static func known(_ lens: Lens, mode: String) -> LensRecommendation? {
         switch (lens, mode) {
         // Sigma 18-35 on the 0.71x booster, primary physical f/2.0 (depth of field about +/-5 cm at 0.9 m).
         // Field, 30 Nov 2026: sharp at 1.3-2 m; slightly soft at 0.8-1.1 m, at and past the 0.85 m mark.

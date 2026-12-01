@@ -301,3 +301,53 @@ focus was held while the distance changed (the kitchen pattern). Self-tested on 
 - **Swift side:** `ReplayMirrorTests` (generated) feeds a 16 s session covering every branch of the wiring
   through the real Swift code and must match the port to 1e-6; it runs with the other unit tests in CI.
 - **Limits:** tracking only; distance bias and calibration errors are invisible to it; footage stays the judge.
+
+## 17. Focus-check prompt and partly turned faces (1 Dec 2026)
+
+**Focus-check prompt (field: stopped appearing).** The check only looked at the preset that was active
+at the instant the camera connected. The camera reports its focal length a moment later, and the matching
+preset (e.g. the Sigma) was selected after the check had already been skipped. Now a preset that becomes
+active within 20 s of a camera (re)start is checked too (once per connection). "Don't ask for this lens"
+is reversible: Calibrate → Re-sync focus → "Ask for a focus check when the camera connects". The main
+screen has a **Sync** button that opens the quick focus check at any time.
+
+**Face mode handing to the body too often (field).** Since the 30 Nov change, any head turned more than
+about 25° (yaw 0.45) went straight to the body. Now a partly turned face (up to about 50°, yaw 0.9) is
+still followed as a face, relatively: it continues from the last straight-on distance and only the change
+in face width moves it (corrected for any change in the turn), so the start of a turn never jumps. This
+works whether Vision reports yaw finely or in coarse steps. The body takes over only for a head turned
+further than that, or when no face is found. Unit-tested; not yet field-tested.
+
+**Approach softness analysis (field clip t1, simulation).** Approaches went soft, moves away stayed sharp,
+holds were sharp. Approach speeds were NOT higher than retreat speeds, so lag alone does not explain it.
+Replaying the real trajectory (from the camera's face size) through the pipeline: a focus offset of about
+0.03 D behind the subject reproduces the pattern (approach 34 % / retreat 92 % / hold 100 % in DOF).
+Simulation also favours Shallow Focus prediction 200 ms, settle 0.25, fade off. Both are to be confirmed
+with flight logs (Run A: Re-sync only; Run B: settings) before any default changes.
+
+## 18. Cross-lens audit: what every lens shares (1 Dec 2026)
+
+Rule: anything that describes the PERSON, the PHONE or the TRACKING is shared by every lens; only what
+describes the LENS (focus value at each distance) is kept per preset.
+
+| Learned / built | Where it lives | Every lens? |
+|---|---|---|
+| Sideways turn (torso length, head height vs shoulders), "people don't teleport", face-to-body hand-off, partly turned face, Child scale | DepthTracker (code) | yes, always was |
+| Face and body widths (the person's size) | global setting | yes. **Fixed:** changing one now re-expresses that mode's marks on every preset, so other lenses keep focusing exactly as before |
+| Body-to-face ratio of the person (from Body calibration) | was only inside the preset's Body marks | **Fixed:** learned from any preset with Face + Body marks (BodyFromFace) |
+| Shallow Focus tuning (settle 0.30, 150 ms, fade) | per preset; the defaults are the Sigma's tuning | yes, as defaults |
+| Calibration distances proven on the Sigma | were keyed to the Sigma's name | **Fixed:** any lens with Shallow Focus on gets them |
+| Focus marks, Re-sync, closest-focus anchor, focus check on connect | per preset | per lens by nature |
+
+**Body ratio (BodyFromFace).** A Body mark is (body reading, focus). On the same preset the Face curve
+gives the face reading for that focus. face reading / body reading for the same person at the same spot
+depends on the person and phone, not the lens. The median over every preset's Body marks inside its Face
+curve (outliers beyond 12 % left out; at least 2 marks and 60 % agreeing) is used:
+- Face mode: when the body stands in for the face and nothing was learned live, the ratio converts the
+  body reading (no more "following body (approximate)" once Body was calibrated on any lens).
+- Body mode on a lens with Face marks but under 2 Body marks: a Body curve from that lens's Face marks,
+  shown in Calibrate, never saved. Real Body marks always win. Re-sync moves it with the Face marks.
+The flight log header records the ratio and whether the curve was derived; the marks line holds the
+curve actually used, so replays stay exact.
+
+Unit-tested (BodyFromFaceTests); not yet field-tested.

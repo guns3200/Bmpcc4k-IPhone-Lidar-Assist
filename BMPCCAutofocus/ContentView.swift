@@ -215,7 +215,7 @@ struct BodyLearningPanel: View {
                     Label("Turn on autofocus", systemImage: "scope").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(controller.camera.state != .connected || !controller.focusMap.isUsable)
+                .disabled(controller.camera.state != .connected || !controller.focusCurve.isUsable)
             }
             Text("Marks 1-3 take focus from your Face calibration. Mark 4 is further back and extends it, so check that one with focus peaking. Marks save automatically; Stop keeps what is saved.")
                 .font(.caption).foregroundStyle(.secondary)
@@ -262,7 +262,7 @@ struct FocusCheckSheet: View {
                         controller.autofocusOn = true
                         dismiss()
                     }
-                    .disabled(!controller.focusMap.isUsable)
+                    .disabled(!controller.focusCurve.isUsable)
                     Button("Skip") { controller.needsFocusCheck = false; dismiss() }
                     Button("Don't ask for this lens") { controller.stopAskingFocusCheckForThisLens(); dismiss() }
                         .foregroundStyle(.secondary)
@@ -320,13 +320,16 @@ struct ResyncSection: View {
                 }
                 .font(.footnote).foregroundStyle(.secondary)
             }
+            Toggle("Ask for a focus check when the camera connects", isOn: Binding(
+                get: { controller.askFocusCheckOnConnect },
+                set: { controller.askFocusCheckOnConnect = $0 }))
             Button("Re-sync: the subject is sharp now") {
                 switch controller.resyncCheck(focus: focus) {
                 case .ready(let plan): pending = plan; message = nil
                 case .rejected(let why): message = why
                 }
             }
-            .disabled(!controller.focusMap.isUsable)
+            .disabled(!controller.focusCurve.isUsable)
             if let note = message { Text(note).font(.footnote).foregroundStyle(.orange) }
             if controller.resyncUndo != nil {
                 Button("Undo re-sync", role: .destructive) { controller.undoResync(); message = "Marks put back." }
@@ -709,14 +712,16 @@ struct BottomBar: View {
                 ForEach(Subject.offered) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
-            if !controller.focusMap.isUsable, tracker.subject == .body, controller.canLearnBodyFromFace {
+            // Not needed when Body already works from the Face marks (it is still in the guided calibration).
+            if !controller.focusMap.isUsable, controller.derivedBodyCurve == nil, tracker.subject == .body,
+               controller.canLearnBodyFromFace {
                 Button { controller.startBodyLearning() } label: {
                     Label("Solo setup: learn Body from your Face calibration", systemImage: "figure.walk")
                         .font(.footnote)
                 }
                 .buttonStyle(.borderedProminent)
             }
-            if !controller.focusMap.isUsable {
+            if !controller.focusCurve.isUsable {
                 Button { showWizard = true } label: {
                     Text("Add at least 2 \(tracker.subject.title.lowercased()) calibration points to enable autofocus. Tap for guided calibration.")
                         .font(.footnote).foregroundStyle(.orange)
@@ -755,6 +760,11 @@ struct BottomBar: View {
                 .buttonStyle(.bordered)
             Button { showCalibration = true } label: { buttonLabel("Calibrate", "slider.horizontal.3", iconsOnly) }
                 .buttonStyle(.bordered)
+            if controller.camera.state == .connected, controller.focusCurve.isUsable {
+                // One tap to the quick focus check (Re-sync), without going into Calibrate.
+                Button { controller.openFocusCheck() } label: { buttonLabel("Sync", "arrow.triangle.2.circlepath", iconsOnly) }
+                    .buttonStyle(.bordered)
+            }
             if tracker.target == .tracked {
                 Button { tracker.clearTarget() } label: { buttonLabel("Centre", "scope", iconsOnly) }
                     .buttonStyle(.bordered)
@@ -778,7 +788,7 @@ struct BottomBar: View {
         Toggle(isOn: $controller.autofocusOn) { Text("AF").font(.headline) }
             .toggleStyle(.button)
             .tint(.green)
-            .disabled(!controller.focusMap.isUsable || controller.camera.state != .connected)
+            .disabled(!controller.focusCurve.isUsable || controller.camera.state != .connected)
     }
 }
 
@@ -960,6 +970,10 @@ struct CalibrationSheet: View {
                         .swipeActions { Button("Delete", role: .destructive) { controller.removePoint(p.id) } }
                     }
                     if controller.focusMap.points.isEmpty { Text("None yet").foregroundStyle(.secondary) }
+                    if let note = controller.derivedBodyNote {
+                        Label(note, systemImage: "arrow.triangle.branch")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     ForEach(controller.focusMap.problems(), id: \.self) { problem in
                         Label(problem, systemImage: "exclamationmark.triangle.fill")
                             .font(.footnote).foregroundStyle(.orange)
@@ -989,7 +1003,9 @@ struct CalibrationSheet: View {
                         }
                         Text(tracker.subject.sizeAdvice)
                             .font(.footnote).foregroundStyle(.secondary)
-                        Text("Set this before you mark sharp. If you change it later, Reset all and mark again, because the distances shift.")
+                        Text(tracker.subject == .face || tracker.subject == .body
+                             ? "This is the size of the person you film, shared by every lens. Changing it updates the \(tracker.subject.title) marks on every lens preset so each lens focuses exactly as before; only the distances shown change."
+                             : "Set this before you mark sharp. If you change it later, Reset all and mark again, because the distances shift.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }

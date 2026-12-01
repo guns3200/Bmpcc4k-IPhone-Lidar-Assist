@@ -123,8 +123,15 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
             UserDefaults.standard.set(assumedWidthCm, forKey: DepthTracker.widthKey(subject))
             let metres = assumedWidthCm / 100.0
             queue.async { [weak self] in self?.widthM = metres }
+            // A real change of THIS mode's width (not just switching mode, which loads another mode's width).
+            if !switchingSubject, oldValue > 0, assumedWidthCm != oldValue {
+                onWidthChanged?(subject, oldValue, assumedWidthCm)
+            }
         }
     }
+    /// Main thread: (mode, old width cm, new width cm) when the user changes the current mode's width.
+    var onWidthChanged: ((Subject, Double, Double) -> Void)?
+    private var switchingSubject = false
 
     /// Adult or child (see PersonSize). Stored; applies to Face and Body distances, not to saved marks.
     @Published var person: PersonSize = PersonSize(rawValue: UserDefaults.standard.string(forKey: "settings.personSize") ?? "") ?? .adult {
@@ -195,6 +202,9 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
 
     // Face -> body continuity (face mode). The ratio is faceDistance / bodyDistance, learned while both are visible.
     private var bridgeRatio: Double?
+    /// The same ratio learned from a Body calibration on ANY lens (FocusController / BodyFromFace). Used when
+    /// nothing has been learned live yet, so the body is never "approximate" once Body was calibrated anywhere.
+    private var bridgeHint: Double?
     private var lastFaceCenter: CGPoint?
     private var lastFaceTime: TimeInterval = -100
     private var faceCycles = 0
@@ -204,6 +214,10 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
     /// the body only contributes how much its size CHANGES, so the hand-off itself never jumps.
     private var carryRef: (distance: Double, body: Double, torso: Double?)?
     private var lastCarryTime: TimeInterval = -100   // last time the body successfully stood in
+    /// Partly turned face: (distance when the turn began, face width then, turn correction then). Afterwards
+    /// only the CHANGE in face width moves the estimate, so the start of a turn never jumps.
+    private var turnedRef: (distance: Double, size: Double, corr: Double)?
+    private var lastTurnedTime: TimeInterval = -100
     private var learnFromFaceQ = false                // solo Body calibration: also measure the face
     /// This person's torso length divided by shoulder width when facing the camera (learned; adults ~1.25).
     private var torsoPerShoulder = 1.25
@@ -216,6 +230,18 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
     static let turnedFaceHold: TimeInterval = 2.0
     /// Just above the engine's 0.30 cut-off: used, but with little prediction and heavy smoothing.
     static let turnedFaceConfidence = 0.33
+    /// A head turned less than this (about 50 degrees) is still followed as a FACE, not handed to the body.
+    /// Field, 1 Dec: with the hand-off starting at 25 degrees, Face mode spent most of its time on the body.
+    static let partTurnLimit = 0.9
+    /// Trust for a partly turned face that continues from a straight-on one (lower than a straight face).
+    static let partTurnConfidence = 0.5
+
+    /// Partly turned face, followed relatively: the distance at the start of the turn scaled by how much
+    /// the face width changed, corrected for any change in the turn itself. Pure, so it is unit-tested.
+    static func partlyTurnedDistance(refDistance: Double, refSize: Double, refCorr: Double,
+                                     size: Double, corr: Double) -> Double {
+        refDistance * (refSize / max(size, 1e-6)) * (corr / max(refCorr, 1e-6))
+    }
 
     /// A head turned by `yaw` looks narrower, so it reads too far. Scale the distance back by the square root
     /// of cos(yaw) (the face box keeps some width from the side of the head), never by more than 20 %.
@@ -249,7 +275,9 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         guard s != subject else { return }
         subject = s
         UserDefaults.standard.set(s.rawValue, forKey: "settings.subject")
+        switchingSubject = true
         assumedWidthCm = Self.storedWidth(for: s)
+        switchingSubject = false
         target = .center
         status = hasLiDAR ? "Measuring with LiDAR" : "Measuring \(s.title.lowercased()) size"
         let width = assumedWidthCm / 100.0
@@ -278,6 +306,12 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         }
     }
 
+    /// The person's body-to-face ratio from a Body calibration on any lens (nil = none). Any thread.
+    func setBodyRatioHint(_ ratio: Double?) {
+        let r = ratio.flatMap { $0.isFinite && $0 > 0.4 && $0 < 2.5 ? $0 : nil }
+        queue.async { [weak self] in self?.bridgeHint = r }
+    }
+
     /// Solo Body calibration: in Body mode, also measure the same person's face in each frame.
     func setLearnFromFace(_ on: Bool) {
         queue.async { [weak self] in self?.learnFromFaceQ = on }
@@ -301,6 +335,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         streak = 0
         lastSeen = nil
         carryRef = nil
+        turnedRef = nil
         lastBodyAccepted = nil
         if !keepBridge {
             bridgeRatio = nil
@@ -516,6 +551,13 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
             // A turned head is still the person's head: it is the best guide to which body is theirs.
             let head = CGPoint(x: best.rawBox.midX, y: best.rawBox.midY)
             if subjectQ == .face { lastFaceCenter = head }
+            // Partly turned (up to about 50 degrees): keep following the FACE, relatively, so the estimate
+            // carries on from the last straight-on distance without a jump. The body is for a head turned away.
+            if subjectQ == .face, !lidar, best.yaw < Self.partTurnLimit,
+               let out = partlyTurned(best, frame: frame) {
+                lastSeen = frame.timestamp
+                return out
+            }
             // The head is in view, so the body next to it is certainly this person: the body may take over even
             // when the last straight-on face was long ago (field, 30 Nov: a new person at the counter, looking
             // down and to the side, held a stale focus for 14 s because the last face was a different person).
@@ -540,6 +582,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
             lastFaceCenter = CGPoint(x: best.rawBox.midX, y: best.rawBox.midY)
             lastFaceTime = frame.timestamp
             carryRef = nil                      // the face is back: the body hand-off is over
+            turnedRef = nil
         }
         let distance = lidar
             ? sampleDepth(in: centralRegion(of: best.rawBox), frame: frame)
@@ -622,7 +665,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         } else {
             if let face = lastFaceDistance, frame.timestamp - lastFaceTime < 1.5 {
                 estimate = face                                         // seamless hand-off
-            } else if let ratio = bridgeRatio {
+            } else if let ratio = bridgeRatio ?? bridgeHint {
                 estimate = bodyD * ratio
             } else {
                 estimate = bodyD
@@ -644,6 +687,37 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         return Outcome(distance: Float(estimate), box: body.rawBox,
                        confidence: confidence, viaBody: true,
                        state: approximate ? "Face lost: following body (approximate)" : "Face lost: following body")
+    }
+
+    /// A partly turned face (yaw between the straight-on limit and `partTurnLimit`). Continues from the last
+    /// straight-on distance when there is one (seamless), otherwise from the turned face's own corrected size.
+    private func partlyTurned(_ face: Candidate, frame: ARFrame) -> Outcome? {
+        let now = frame.timestamp
+        let size = Double(face.sizePx)
+        guard size > 1 else { return nil }
+        let corr = Self.turnedFaceCorrection(yaw: face.yaw)
+        if now - lastTurnedTime > 1.5 { turnedRef = nil }   // a new turn: start again
+        var estimate: Double
+        var trust = Self.partTurnConfidence
+        if let ref = turnedRef {
+            estimate = Self.partlyTurnedDistance(refDistance: ref.distance, refSize: ref.size, refCorr: ref.corr,
+                                                 size: size, corr: corr)
+        } else if let last = lastFaceDistance, now - lastFaceTime < 1.5 {
+            estimate = last                                  // the turn just started: no jump
+            turnedRef = (last, size, corr)
+        } else if let raw = sizeDistance(sizePx: face.sizePx, frame: frame) {
+            estimate = Double(raw) * corr                    // no straight-on face to continue from
+            turnedRef = (estimate, size, corr)
+            trust = Self.turnedFaceConfidence
+        } else {
+            return nil
+        }
+        if let last = lastFaceDistance, now - lastFaceTime < 10 {
+            estimate = min(max(estimate, last / 1.6), last * 1.6)
+        }
+        lastTurnedTime = now
+        return Outcome(distance: Float(estimate), box: face.rawBox, confidence: trust,
+                       state: "Following face (turned)")
     }
 
     /// The body that belongs to the face (or head) at `anchor`.

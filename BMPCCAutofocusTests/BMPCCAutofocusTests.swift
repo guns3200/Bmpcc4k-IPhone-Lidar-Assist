@@ -973,6 +973,13 @@ final class SafetyTests: XCTestCase {
         XCTAssertTrue(C.reconnectNeedsCheck(awayFor: nil, presetWantsCheck: true, hasMarks: true))    // first connect
         XCTAssertFalse(C.reconnectNeedsCheck(awayFor: 1.5, presetWantsCheck: true, hasMarks: true))   // radio blip
         XCTAssertTrue(C.reconnectNeedsCheck(awayFor: 30, presetWantsCheck: true, hasMarks: true))     // restarted
+        // A preset selected just after connecting (focal length reported a moment later) is checked too.
+        XCTAssertTrue(C.presetSwitchNeedsCheck(sinceConnect: 3, connectionWasRestart: true, presetWantsCheck: true, hasMarks: true, alreadyAsked: false))
+        XCTAssertFalse(C.presetSwitchNeedsCheck(sinceConnect: 3, connectionWasRestart: true, presetWantsCheck: true, hasMarks: true, alreadyAsked: true))
+        XCTAssertFalse(C.presetSwitchNeedsCheck(sinceConnect: 60, connectionWasRestart: true, presetWantsCheck: true, hasMarks: true, alreadyAsked: false))
+        XCTAssertFalse(C.presetSwitchNeedsCheck(sinceConnect: 3, connectionWasRestart: false, presetWantsCheck: true, hasMarks: true, alreadyAsked: false))
+        XCTAssertFalse(C.presetSwitchNeedsCheck(sinceConnect: 3, connectionWasRestart: true, presetWantsCheck: false, hasMarks: true, alreadyAsked: false))
+        XCTAssertFalse(C.presetSwitchNeedsCheck(sinceConnect: nil, connectionWasRestart: true, presetWantsCheck: true, hasMarks: true, alreadyAsked: false))
         XCTAssertFalse(C.reconnectNeedsCheck(awayFor: 30, presetWantsCheck: false, hasMarks: true))   // "don't ask"
         XCTAssertFalse(C.reconnectNeedsCheck(awayFor: nil, presetWantsCheck: true, hasMarks: false))  // nothing to check
     }
@@ -1066,6 +1073,20 @@ final class PersonAndTurnedFaceTests: XCTestCase {
 
     func testTurnedFaceStaysAboveTheEngineCutOff() {
         XCTAssertGreaterThan(DepthTracker.turnedFaceConfidence, EngineParams().minConfidence)
+        XCTAssertGreaterThan(DepthTracker.partTurnConfidence, EngineParams().minConfidence)
+    }
+
+    func testPartlyTurnedFaceFollowsRelativelyWithoutAJump() {
+        let d = DepthTracker.partlyTurnedDistance
+        // Same width, same turn: exactly the distance the turn started at.
+        XCTAssertEqual(d(1.5, 200, 0.9, 200, 0.9), 1.5, accuracy: 1e-12)
+        // Face 25 % wider at the same turn: 25 % nearer.
+        XCTAssertEqual(d(1.5, 200, 0.9, 250, 0.9), 1.2, accuracy: 1e-12)
+        // Turning further narrows the face; the correction ratio cancels most of that.
+        // Turning further without moving: the face narrows in step with the correction, distance unchanged.
+        XCTAssertEqual(d(1.5, 200, 0.9, 200 * 0.85 / 0.9, 0.85), 1.5, accuracy: 1e-9)
+        XCTAssertLessThan(DepthTracker.partTurnLimit, 1.2)
+        XCTAssertGreaterThan(DepthTracker.partTurnLimit, 0.45)
     }
 }
 

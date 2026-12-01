@@ -62,6 +62,38 @@ struct FocusMap: Codable, Equatable {
         for i in points.indices { points[i].focus = min(max(points[i].focus + delta, 0), 1) }
     }
 
+    /// Re-expresses every mark after the assumed subject width changed by `factor` (new / old). A reading is
+    /// proportional to the assumed width, so (distance - offset) scales by the same factor and the focus for
+    /// the same subject stays exactly the same. Tape (`confirmed`) distances are true distances and stay.
+    mutating func scaleDistances(by factor: Double, offsetM: Double) {
+        guard factor.isFinite, factor > 0, abs(factor - 1) > 1e-9 else { return }
+        for i in points.indices {
+            let raw = points[i].distance - offsetM
+            let scaled = raw * factor + offsetM
+            if raw > 0, scaled > 0.05 { points[i].distance = scaled }
+        }
+        points.sort { $0.inverse < $1.inverse }
+    }
+
+    /// The inverse distance (1/metres) at which the curve gives `value`, inside the marked range only: nil
+    /// outside it or where the curve is flat. Between marks the curve is monotone (PCHIP), so bisection finds
+    /// it to well under 1e-9. Used to read a Body mark back in Face terms (BodyFromFace).
+    func inverseDistance(forFocus value: Double) -> Double? {
+        guard isUsable, let first = points.first, let last = points.last, value.isFinite else { return nil }
+        let lo = first.inverse, hi = last.inverse
+        guard hi > lo, let fLo = focus(forInverseDistance: lo), let fHi = focus(forInverseDistance: hi) else { return nil }
+        let minF = min(fLo, fHi), maxF = max(fLo, fHi)
+        guard maxF - minF > 1e-6, value >= minF - 1e-12, value <= maxF + 1e-12 else { return nil }
+        let rising = fHi > fLo          // normally false: focus 1 = far, 0 = near
+        var a = lo, b = hi
+        for _ in 0..<64 {
+            let m = (a + b) / 2
+            guard let f = focus(forInverseDistance: m) else { return nil }
+            if (f < value) == rising { a = m } else { b = m }
+        }
+        return (a + b) / 2
+    }
+
     func focus(forDistance d: Double) -> Double? {
         guard d > 0 else { return nil }
         return focus(forInverseDistance: 1.0 / d)
@@ -288,6 +320,14 @@ struct ProfileLibrary: Codable, Equatable {
         let p = FocusProfile(name: name, focalLengthMM: focalLengthMM)
         profiles.append(p)
         activeID = p.id
+    }
+
+    /// Re-expresses one mode's marks on EVERY preset after that mode's assumed width changed (see
+    /// `FocusMap.scaleDistances`): each lens keeps focusing exactly as before for the same person.
+    mutating func scaleAllMarks(subject: String, by factor: Double, offsetM: Double) {
+        for i in profiles.indices where !profiles[i].map(for: subject).points.isEmpty {
+            profiles[i].update(subject: subject) { $0.scaleDistances(by: factor, offsetM: offsetM) }
+        }
     }
 
     /// Shifts the marks of every preset and every mode (see `FocusMap.shiftDistances`).
