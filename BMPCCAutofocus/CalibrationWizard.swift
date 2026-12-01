@@ -76,6 +76,17 @@ struct CalibrationWizard: View {
                                   recommended: controller.recommendation(for: subject)?.main)
     }
 
+    /// The first-screen note for a lens with extra recommended distances. Built step by step: one long `+`
+    /// chain inside the view was too slow for the compiler to type-check (build error, 30 Nov 2026).
+    private func lensPlanText(_ rec: LensRecommendation) -> String {
+        let extras: String = rec.extras.map { distanceText($0) }.joined(separator: " and ")
+        let order: String = targets.map { distanceText($0) }.joined(separator: ", ")
+        var text = "This lens also gets marks at \(extras). "
+        text += "You'll do all \(targets.count) in order: \(order). "
+        text += "Already-marked ones can be skipped. \(rec.note)"
+        return text
+    }
+
     /// What "Use recommended" goes back to for this lens and mode.
     private var recommendedPlan: CalibrationPlan {
         controller.recommendation(for: tracker.subject)?.main ?? .defaults(for: tracker.subject)
@@ -187,9 +198,7 @@ struct CalibrationWizard: View {
                     .font(.footnote).foregroundStyle(.orange)
             }
             if let rec = controller.recommendation(for: tracker.subject), !rec.extras.isEmpty {
-                Text("This lens also gets marks at " + rec.extras.map(distanceText).joined(separator: " and ")
-                     + ". You'll do all \(targets.count) in order: " + targets.map(distanceText).joined(separator: ", ")
-                     + ". Already-marked ones can be skipped. " + rec.note)
+                Text(lensPlanText(rec))
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if plan != recommendedPlan {
