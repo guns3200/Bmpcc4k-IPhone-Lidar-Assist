@@ -130,11 +130,11 @@ final class ShoulderCheckTests: XCTestCase {
     func testFlightLogCarriesTheRawMeasurements() {
         let row = FlightRow(t: 0, faceWidthPx: 82.5, yaw: 0.61, faces: 2, bodyM: 1.234, check: "veto", status: "x")
         // The Bluetooth and lens-report columns (added after the review of Test 03) sit between check and status.
-        XCTAssertTrue(row.csv.contains(",82.5,0.610,2,1.234,veto,,,,,,,\"x\""))
+        XCTAssertTrue(row.csv.contains(",82.5,0.610,2,1.234,veto,,,,,,,,\"x\""))
         XCTAssertEqual(row.csv.split(separator: ",", omittingEmptySubsequences: false).count,
                        FlightRow.header.split(separator: ",").count)
         XCTAssertTrue(FlightRow.header.hasSuffix(",face_px,yaw,faces,body_m,check,"
-                                                 + "tx_focus,tx_t_s,tx_ack_ms,lens_focus_t_s,lens_dist_raw,lens_dist_t_s,status"))
+                                                 + "tx_focus,tx_t_s,tx_ack_ms,lens_focus_t_s,lens_dist_raw,lens_dist_t_s,pitch,status"))
     }
 }
 

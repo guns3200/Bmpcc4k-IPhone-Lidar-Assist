@@ -110,14 +110,26 @@ final class FocusController: ObservableObject {
 
     /// The curve the live loop uses for the current mode: this mode's marks, or the derived Body curve.
     /// Decides whether AF is allowed, the safe focus range, Re-sync and the flight log's marks.
+    /// The marks as autofocus reads them: at their tape distances when every mark has one (the default, so the
+    /// face used for calibrating doesn't matter), otherwise at the phone's readings as saved.
+    var markBasis: FocusMap {
+        guard marksFollowTape, let tape = focusMap.atTapeDistances else { return focusMap }
+        return tape
+    }
+    var marksUseTape: Bool { marksFollowTape && focusMap.atTapeDistances != nil }
+    /// Settings: marks follow the tape measure (default on). Off = the phone's readings at the time, as before.
+    @Published var marksFollowTape: Bool = UserDefaults.standard.object(forKey: "settings.marksFollowTape") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(marksFollowTape, forKey: "settings.marksFollowTape"); engine.reset() }
+    }
+
     var focusCurve: FocusMap {
-        let marks = focusMap.consistent       // a mark that contradicts the others is left out (and flagged)
+        let marks = markBasis.consistent      // a mark that contradicts the others is left out (and flagged)
         return marks.isUsable ? marks : (derivedBodyCurve ?? marks)
     }
 
     /// Marks of the current mode that autofocus is ignoring because they contradict the others.
     var ignoredMarks: [FocusPoint] {
-        let bad = focusMap.inconsistentIDs
+        let bad = markBasis.inconsistentIDs
         return focusMap.points.filter { bad.contains($0.id) }
     }
 
@@ -188,6 +200,41 @@ final class FocusController: ObservableObject {
         var onSpot = false
     }
     @Published private(set) var bodyLearning: BodyLearning?
+
+    // MARK: Face scan (one button, voice-guided): measure the face of whoever you film, adult or child
+
+    /// A person whose face was scanned: their real face width, so the phone reads them at the true distance.
+    struct ScannedPerson: Codable, Equatable, Identifiable {
+        var id = UUID()
+        var name: String
+        var widthCm: Double
+    }
+    /// The guided scan, one window that moves itself on: selfie (front depth camera) -> name -> done, with an
+    /// optional check at a distance. Phones without the front depth camera measure at a distance instead.
+    enum FaceScanPhase: Equatable { case selfie, distance, name, done }
+    struct FaceScan: Equatable {
+        var phase: FaceScanPhase = .selfie
+        var tapeM: Double
+        var message: String
+        var holdStart: TimeInterval?
+        var widthCm: Double?          // the measured width (selfie, or distance on phones without the depth camera)
+        var name = ""
+        var savedID: UUID?            // the person saved by this scan
+        var checkWidthCm: Double?     // the optional check at a distance
+        var done: Bool { phase == .done }
+    }
+    private var selfieWidths: [(t: TimeInterval, w: Double)] = []
+    @Published private(set) var faceScan: FaceScan?
+    @Published var people: [ScannedPerson] = FocusController.loadPeople() {
+        didSet { if let d = try? JSONEncoder().encode(people) { UserDefaults.standard.set(d, forKey: "settings.people") } }
+    }
+    @Published private(set) var activePersonID: UUID? =
+        UserDefaults.standard.string(forKey: "settings.activePerson").flatMap(UUID.init(uuidString:))
+    static func loadPeople() -> [ScannedPerson] {
+        guard let d = UserDefaults.standard.data(forKey: "settings.people"),
+              let p = try? JSONDecoder().decode([ScannedPerson].self, from: d) else { return [] }
+        return p
+    }
 
     /// New in this version. Keys are new; existing saved settings are not touched.
     /// Anticipate subject motion by about 0.1 s (always corrected by the next reading).
@@ -377,6 +424,7 @@ final class FocusController: ObservableObject {
         applyAutoLog()
         if m.lost { engine.reset(); stability.reset() }
         if bodyLearning != nil { learnStep(m) }
+        if faceScan != nil { faceScanStep(m) }
         if useNewEngine { ingestEngine(m) } else {
             ingestClassic(distance: m.distance, time: m.time)
             if flight.isRecording {
@@ -476,6 +524,7 @@ final class FocusController: ObservableObject {
         row.bluetoothMs = camera.writeRoundTrips.last.map { $0 * 1000 }
         row.faceWidthPx = m.diag.faceWidthPx
         row.yaw = m.diag.yaw
+        row.pitch = m.diag.pitch
         row.faces = tracker.subject == .face ? m.diag.faces : nil
         row.bodyM = m.diag.bodyM
         row.check = m.diag.check ?? ""
@@ -537,6 +586,8 @@ final class FocusController: ObservableObject {
             return s
         }
         lines.append("marks (\(tracker.subject.rawValue)): " + (marks.isEmpty ? "none" : marks.joined(separator: "; ")))
+        lines.append(marksUseTape ? "marks placed at their tape distances (readings at the time not used)"
+                                  : "marks placed at the phone's readings when saved")
         lines.append("columns: times in ms on the frame clock; raw_m includes the offset; focus values 0-1")
         lines.append("focus columns: commanded = driver output; sent = queued for Bluetooth on this row (a newer value can replace it); "
                      + "tx_focus = packet actually written, tx_t_s = when (log clock), tx_ack_ms = its round trip (blank in flight); "
@@ -797,6 +848,217 @@ final class FocusController: ObservableObject {
     /// wizard) the mark is refused unless the last second of readings was steady and confident, and
     /// the recorded distance is the median of that second rather than a single frame. Marks at other
     /// distances are never touched; a mark within 3 % of the same distance replaces it (a retry).
+    /// The face width that makes the phone read `tapeM` for a face it now reads at `readingM` (both camera
+    /// distances incl. the offset). Nil when the numbers can't be right. Pure, unit-tested.
+    static func measuredWidth(current: Double, tapeM: Double, readingM: Double, offsetM: Double) -> Double? {
+        let phoneTrue = tapeM - offsetM, phoneRead = readingM - offsetM
+        guard current > 0, phoneTrue > 0.2, phoneRead > 0.2 else { return nil }
+        let ratio = phoneTrue / phoneRead
+        guard (0.6...1.6).contains(ratio) else { return nil }
+        return current * ratio
+    }
+
+    /// Measure the face in front of the phone: the person stands at `tapeM` on the tape (from the camera's sensor)
+    /// and looks at the phone; the width is set so the phone reads exactly that. Works for anyone, adult or child.
+    /// The width is stored as the person's real width (Adult setting), so the Adult/Child choice can't skew it.
+    func measureFaceWidth(tapeM: Double, apply: Bool = true) -> (ok: Bool, message: String, widthCm: Double?) {
+        guard tracker.subject == .face else { return (false, "Switch to Face mode first.", nil) }
+        let reading = calibrationReading()
+        guard reading.isGood, let steady = reading.distance else { return (false, reading.advice, nil) }
+        let old = tracker.assumedWidthCm * tracker.person.scale(for: .face)        // the width in use now
+        guard let new = Self.measuredWidth(current: old, tapeM: tapeM, readingM: steady, offsetM: offsetCm / 100.0) else {
+            return (false, String(format: "The phone reads %.2f m, too far from %.2f m to be the same face. Check the distance and that they look at the phone.", steady, tapeM), nil)
+        }
+        let range = Subject.face.widthRange
+        let width = min(max(new, range.lowerBound), range.upperBound)
+        guard abs(width - new) < 0.05 else {
+            return (false, String(format: "That face measured %.1f cm, outside what a face can be. Check the tape distance and try again.", new), nil)
+        }
+        if apply { applyFaceWidth(width) }
+        flight.event(String(format: "face scanned at tape %.2f m: read %.3f m, width %.1f -> %.1f cm", tapeM, steady, old, width), afOn: autofocusOn)
+        return (true, String(format: "Face width %.1f cm. The phone now reads this face at %.2f m.", width, tapeM), width)
+    }
+
+    private func applyFaceWidth(_ widthCm: Double) {
+        if tracker.person != .adult { tracker.person = .adult }      // the scanned width is the real one
+        tracker.assumedWidthCm = widthCm
+    }
+
+    /// One button. With the front depth camera: a 3-second selfie measures the face, then a name, done. Without it:
+    /// the person stands at `tapeM` on the tape and the rear camera measures. Voice-guided like solo calibration.
+    func startFaceScan(tapeM: Double) {
+        guard !tracker.hasLiDAR else { return }
+        autofocusOn = false                  // nothing moves the lens while scanning
+        if tracker.subject != .face { tracker.setSubject(.face) }
+        stability.reset()
+        selfieWidths = []
+        var scan = FaceScan(tapeM: tapeM, message: "")
+        scan.name = "Person \(people.count + 1)"
+        tracker.onSelfieSample = { [weak self] in self?.selfieStep($0) }
+        if tracker.startSelfie() {
+            scan.phase = .selfie
+            scan.message = "Hold the phone at arm's length, screen towards the person, and have them look at the screen."
+            say("Selfie scan. Hold the phone at arm's length, and look at the screen.", queue: true)
+        } else {
+            tracker.onSelfieSample = nil
+            scan.phase = .distance
+            scan.message = String(format: "Stand at %.1f m on the tape and look at the phone.", tapeM)
+            say("Face scan. Stand at \(Self.metres(tapeM)) from the camera, and look at the phone.", queue: true)
+        }
+        faceScan = scan
+    }
+
+    func stopFaceScan() {
+        if faceScan?.phase == .selfie { tracker.stopSelfie() }
+        tracker.onSelfieSample = nil
+        faceScan = nil
+    }
+
+    /// Median and spread (half the 20-80 % range, relative) of selfie widths. Pure, unit-tested.
+    static func selfieResult(_ widths: [Double]) -> (width: Double, spread: Double)? {
+        guard widths.count >= 8 else { return nil }
+        let w = widths.sorted()
+        let med = w[w.count / 2]
+        let lo = w[Int(Double(w.count - 1) * 0.2)], hi = w[Int(Double(w.count - 1) * 0.8)]
+        return (med, (hi - lo) / 2 / med)
+    }
+
+    private func selfieStep(_ sample: DepthTracker.SelfieSample?) {
+        guard var s = faceScan, s.phase == .selfie else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let x = sample, x.level, (0.22...0.8).contains(x.distanceM) {
+            selfieWidths.append((now, x.widthM))
+            selfieWidths.removeAll { now - $0.t > 6 }
+            if s.holdStart == nil {
+                if selfieWidths.filter({ now - $0.t < 1 }).count >= 5 {
+                    s.holdStart = now
+                    s.message = "Hold still…"
+                    say("Hold still. Three. Two. One.", queue: false)
+                } else {
+                    s.message = "Face found. Keep looking at the screen."
+                }
+            } else if now - (s.holdStart ?? now) >= Self.holdSeconds {
+                let widths = selfieWidths.filter { $0.t >= (s.holdStart ?? now) }.map { $0.w * 100 }
+                if let r = Self.selfieResult(widths), r.spread < 0.04, Subject.face.widthRange.contains(r.width) {
+                    tracker.stopSelfie()
+                    tracker.onSelfieSample = nil
+                    s.widthCm = r.width
+                    s.phase = .name
+                    s.message = String(format: "Face width %.1f cm. Type their name, then put the phone back on the camera.", r.width)
+                    say("Got it. Now type their name.", queue: true)
+                    flight.event(String(format: "selfie scan: face width %.1f cm (spread %.1f %%, %d readings)", r.width, r.spread * 100, widths.count), afOn: autofocusOn)
+                } else {
+                    s.holdStart = nil
+                    selfieWidths = []
+                    s.message = "That moved too much. Hold the phone steady and look straight at the screen."
+                    say("Let's try again. Hold steady, and look at the screen.", queue: true)
+                }
+            }
+        } else {
+            s.holdStart = nil
+            if let x = sample, x.distanceM < 0.22 {
+                s.message = "A little further away."
+                if voiceIsFree(now) { say("Hold the phone a little further away.", queue: false) }
+            } else if let x = sample, x.distanceM > 0.8 {
+                s.message = "A little closer."
+                if voiceIsFree(now) { say("Bring the phone a little closer.", queue: false) }
+            } else {
+                s.message = "Look straight at the screen."
+                if voiceIsFree(now) { say("Look straight at the screen.", queue: false) }
+            }
+        }
+        if s != faceScan { faceScan = s }
+    }
+
+    /// Name step: save the person and film them from now on.
+    func saveScannedPerson(name: String) {
+        guard var s = faceScan, let w = s.widthCm else { return }
+        let n = name.trimmingCharacters(in: .whitespaces).isEmpty ? s.name : name.trimmingCharacters(in: .whitespaces)
+        let p = ScannedPerson(name: n, widthCm: w)
+        people.append(p)
+        selectPerson(p.id)
+        s.name = n; s.savedID = p.id; s.phase = .done
+        s.message = String(format: "%@ saved (face width %.1f cm) and selected for filming.", n, w)
+        faceScan = s
+    }
+
+    /// Optional: check the saved face at a distance with the rear camera (stand at `tapeM`, look at the phone).
+    func startDistanceCheck(tapeM: Double) {
+        guard var s = faceScan else { return }
+        stability.reset()
+        s.tapeM = tapeM; s.phase = .distance; s.holdStart = nil; s.checkWidthCm = nil
+        s.message = String(format: "Stand at %.1f m on the tape and look at the phone.", tapeM)
+        say("Stand at \(Self.metres(tapeM)) from the camera, and look at the phone.", queue: true)
+        faceScan = s
+    }
+
+    /// Keep the distance measurement instead of the selfie one.
+    func useDistanceCheck() {
+        guard var s = faceScan, let id = s.savedID, let w = s.checkWidthCm,
+              let i = people.firstIndex(where: { $0.id == id }) else { return }
+        people[i].widthCm = w
+        selectPerson(id)
+        s.widthCm = w
+        s.message = String(format: "%@ now uses %.1f cm, from the distance check.", people[i].name, w)
+        faceScan = s
+    }
+
+    private func faceScanStep(_ m: FocusReading) {
+        guard var s = faceScan, s.phase == .distance else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let reading = calibrationReading()
+        if m.distance == nil {
+            s.holdStart = nil
+            s.message = "Looking for a face. Look at the phone."
+            if voiceIsFree(now) { say("Look at the phone.", queue: false) }
+        } else if !reading.isGood {
+            s.holdStart = nil
+            s.message = "Hold still and look at the phone…"
+        } else if s.holdStart == nil {
+            s.holdStart = now
+            s.message = "Right there. Hold still…"
+            say("Right there. Hold still. Three. Two. One.", queue: false)
+        } else if now - (s.holdStart ?? now) >= Self.holdSeconds {
+            let checking = s.savedID != nil
+            let r = measureFaceWidth(tapeM: s.tapeM, apply: !checking)
+            if r.ok, let w = r.widthCm {
+                if checking, let saved = s.widthCm {
+                    s.checkWidthCm = w
+                    s.phase = .done
+                    let diff = (w - saved) / saved
+                    s.message = abs(diff) <= 0.04
+                        ? String(format: "Check passed: %.1f cm at %.1f m, within %.0f %% of the selfie. All set.", w, s.tapeM, abs(diff) * 100)
+                        : String(format: "At %.1f m this face measured %.1f cm, %.0f %% from the selfie (%.1f cm). For filming at a distance the distance value is the safer one.", s.tapeM, w, abs(diff) * 100, saved)
+                    say(abs(diff) <= 0.04 ? "Check passed." : "Done. The two measurements differ. Have a look at the screen.", queue: true)
+                } else {
+                    s.widthCm = w
+                    s.phase = .name
+                    s.message = r.message + " Type their name."
+                    say("Got it. Now type their name.", queue: true)
+                }
+            } else {
+                s.holdStart = nil
+                s.message = r.message
+                if voiceIsFree(now) { say("Try again. Stand on the mark and look at the phone.", queue: false) }
+            }
+        }
+        if s != faceScan { faceScan = s }
+    }
+
+    /// Film this person: use their scanned face width.
+    func selectPerson(_ id: UUID?) {
+        activePersonID = id
+        UserDefaults.standard.set(id?.uuidString, forKey: "settings.activePerson")
+        if let id, let p = people.first(where: { $0.id == id }) { applyFaceWidth(p.widthCm) }
+    }
+    func renamePerson(_ id: UUID, to name: String) {
+        if let i = people.firstIndex(where: { $0.id == id }) { people[i].name = name }
+    }
+    func deletePerson(_ id: UUID) {
+        people.removeAll { $0.id == id }
+        if activePersonID == id { activePersonID = nil; UserDefaults.standard.removeObject(forKey: "settings.activePerson") }
+    }
+
     @discardableResult
     func markSharp(focus: Double, confirmed: Double? = nil, requireSteady: Bool = false) -> MarkResult {
         let reading = calibrationReading()
@@ -813,7 +1075,8 @@ final class FocusController: ObservableObject {
         }
         // A mark that contradicts the marks already made can't be right (0 = near, 1 = far): say so now,
         // while the person is still standing there, instead of saving it.
-        if let clash = focusMap.consistent.contradictions(distance: d, focus: focus).first {
+        let checkAt = marksUseTape ? (confirmed ?? d) : d
+        if let clash = markBasis.consistent.contradictions(distance: checkAt, focus: focus).first {
             flight.event(String(format: "mark refused: %.3f m -> %.4f contradicts %.3f m -> %.4f", d, focus, clash.distance, clash.focus), afOn: autofocusOn)
             return .rejected(Self.contradictionAdvice(newAt: confirmed ?? d, newFocus: focus, other: clash))
         }

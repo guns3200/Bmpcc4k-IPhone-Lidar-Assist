@@ -481,3 +481,44 @@ Watch items (simulation only, not seen in footage yet): with 4 % reading noise a
 inside ±0.3 half-DOF (about 2 reversals a second); and an abrupt stop leaves focus slightly in front for about a
 second. If footage ever shows either, scale the dead zone to the depth of field at the near end, or reduce the
 Shallow prediction for this lens.
+
+## 23. Tests 04-05 (2 Dec, morning): girl, kitchen; head tilt added
+
+- Lens and Bluetooth fine: in the 08:39 log every one of 79 lens-report changes came within 0.2 s of a command,
+  none on its own. The lens's step edges were identical at 07:39 and 08:39 (262/354 at about 0.866) but differ
+  from 1 Dec evening (0.884): marks from one day do not carry to the next. The 07:39 log does not overlap its
+  recordings (the 07:46 session's log was never sent).
+- 08:39 footage: sharp at 0.87 m looking at the camera (on the 0.9 m mark); soft from 1.15 to 1.6 m, mostly
+  while she looked down at her hands; at 1.5 m the counter behind her was sharper (focus behind). The 1.2 m mark
+  was 0.896 at 07:39, about 0.86 at 07:46 and 0.863 at 08:39 with the same lens behaviour: the marks, judged on
+  a moving child's face, are the weak point. Recommend calibrating on a printed target held under the chin.
+  The face width was changed mid-test (45-49 s); the replay matches the app before that (95 % within 0.002).
+- **Changed:** looking down or up now counts as turning away, like a sideways turn (`DepthTracker.headTurn`,
+  `headTurnCorrection`, `turnWord`; Vision face request revision 3 for pitch). Tilt counts beyond 0.15 rad;
+  the same limits apply (measured as is under 0.45, followed relatively from the last straight-on distance with
+  the shoulders as a check up to 0.9, body beyond). Status says "tilted" when tilt dominates. The tilt size
+  correction (at most 10 %) is a heuristic: the log's new `pitch` column is there to measure it.
+- `tools/align/align.py`: the readout search now probes 12 frames and accepts the word "focus" alone.
+
+## 24. Calibrating on a laptop face (2 Dec): marks now sit at their tape distances
+
+The marks were made on a face shown on a laptop screen. Its size is not a real face's, so the phone's readings at
+the marks were off by up to 12 % (0.615 m read at the 0.70 m tape, 1.363 m at 1.50 m), and each child was
+then focused against that scale, with a generic Child factor on top. **Changed:** `FocusMap.atTapeDistances`
+places every mark at its tape distance (same focus) when all marks have one; `FocusController.markBasis` /
+`focusCurve` use it (setting "Marks follow the tape measure", default on; stored marks untouched; the log header
+says which). The phone's reading then has to be the true distance for the person filmed, so Calibrate gains
+"Measure this face": the child stands at a taped distance, looks at the phone, and the width is set so the phone
+reads exactly that (`measuredWidth`, ratio limited to 0.6-1.6). Tests: `TapeDistanceTests`.
+- Follow-up: **Scan a face** (Calibrate > People you film): one tap, voice-guided like solo calibration
+  ("Stand at 1.2 metres... look at the phone... hold still, three, two, one... got it"). The width is stored as
+  the person's real width (Adult setting), saved to a named list; tap a name to film that person. Works for
+  adults and children. Face width range widened to 10-19 cm.
+- Follow-up: the scan is now a **selfie with the front depth camera** (iPhone 14 has it): ARFaceTrackingConfiguration
+  on the same session, distance to the eyes (minus 1.2 cm to the surface) from the face anchor, box width from the
+  same Vision face detector, width = distance x box / focal (`widthFromSelfie`), the inverse of the tracking rule.
+  Three seconds of level readings, median, spread under 4 % (`selfieResult`), else it asks again. One window moves
+  itself on: Scan -> Name -> Done, with "Turn on autofocus" and an optional distance check (rear camera at a taped
+  distance) that offers the distance value if the two differ by more than 4 %. Phones without the front depth camera
+  fall back to the taped-distance scan. Unverified on the phone: the close-range selfie may read a few % differently
+  from filming distance; the optional check is there to measure that.

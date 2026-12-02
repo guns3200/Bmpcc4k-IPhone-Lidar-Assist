@@ -1071,6 +1071,35 @@ final class PersonAndTurnedFaceTests: XCTestCase {
         for y in stride(from: 0.0, through: 1.5, by: 0.1) { XCTAssertTrue((0.8...1.0).contains(c(y))) }
     }
 
+    /// Field, 2 Dec: looking down at her hands read too far. Looking down or up now counts as turning away, with
+    /// the same limits as a sideways turn; a small tilt (Vision jitters on a level face) changes nothing.
+    func testLookingDownOrUpCountsAsTurningAway() {
+        let turn = DepthTracker.headTurn
+        XCTAssertEqual(turn(0.3, 0.1), 0.3, accuracy: 1e-12)              // level-ish face: sideways only
+        XCTAssertEqual(turn(0, -0.1), 0, accuracy: 1e-12)                 // tilt jitter ignored
+        XCTAssertEqual(turn(0, 0.65), 0.5, accuracy: 1e-12)               // looking down: past the 0.45 limit
+        XCTAssertEqual(turn(0, -0.65), turn(0, 0.65), accuracy: 1e-12)    // up and down alike
+        XCTAssertEqual(turn(0.3, 0.55), 0.5, accuracy: 1e-12)             // combined: hypot(0.3, 0.4)
+        XCTAssertLessThan(turn(0, 0.5), 0.45)                             // a modest nod is still measured as is
+        XCTAssertGreaterThan(turn(0, 1.2), DepthTracker.partTurnLimit)    // head right down: the body takes over
+        XCTAssertEqual(DepthTracker.turnWord(yaw: 0.1, pitch: 0.6), "tilted")
+        XCTAssertEqual(DepthTracker.turnWord(yaw: 0.6, pitch: 0.2), "turned")
+    }
+
+    func testTiltCorrectionIsGentleAndMatchesTheSidewaysRuleWhenLevel() {
+        let c = DepthTracker.headTurnCorrection
+        for y in stride(from: 0.0, through: 1.5, by: 0.1) {
+            XCTAssertEqual(c(y, 0), DepthTracker.turnedFaceCorrection(yaw: y), accuracy: 1e-12)
+        }
+        XCTAssertEqual(c(0, 0.1), 1, accuracy: 1e-12)
+        XCTAssertLessThan(c(0, 0.8), 1)                                   // tilted: read a little nearer
+        XCTAssertGreaterThanOrEqual(c(0, 1.5), 0.9 - 1e-12)               // tilt alone never more than 10 %
+        XCTAssertEqual(c(0, 0.8), c(0, -0.8), accuracy: 1e-12)
+        for y in stride(from: 0.0, through: 1.5, by: 0.25) {
+            for p in stride(from: -1.5, through: 1.5, by: 0.25) { XCTAssertTrue((0.75...1.0).contains(c(y, p))) }
+        }
+    }
+
     func testTurnedFaceStaysAboveTheEngineCutOff() {
         XCTAssertGreaterThan(DepthTracker.turnedFaceConfidence, EngineParams().minConfidence)
         XCTAssertGreaterThan(DepthTracker.partTurnConfidence, EngineParams().minConfidence)

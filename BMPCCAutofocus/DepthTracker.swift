@@ -30,7 +30,7 @@ enum Subject: String, CaseIterable, Identifiable {
 
     var widthRange: ClosedRange<Double> {
         switch self {
-        case .face: return 12...18
+        case .face: return 10...19
         case .body: return 30...55
         case .animal: return 15...80
         case .object: return 3...100
@@ -104,6 +104,7 @@ struct FocusReading {
 struct TrackerDiag: Equatable {
     var faceWidthPx: Double? = nil    // width of the followed face box, pixels of the upright image
     var yaw: Double? = nil            // head turn reported by Vision, radians (absolute value)
+    var pitch: Double? = nil          // head tilt up/down reported by Vision, radians (signed as Vision gives it)
     var faces = 0                     // faces found in this frame
     var bodyM: Double? = nil          // shoulders' reading of the same person this frame, metres (no mount offset)
     var check: String? = nil          // "veto" when the shoulders overrode a turned face that read too far
@@ -349,6 +350,28 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         max(0.8, min(1.0, cos(min(abs(yaw), 1.2)).squareRoot()))
     }
 
+    // Looking down or up (field, 2 Dec: a girl looking down at her hands read too far, focus landed behind her).
+    // Vision reports small tilts on a level face too, so tilt counts only beyond `pitchDeadband`.
+    static let pitchDeadband = 0.15
+    /// How far the head is turned away from the phone in any direction (sideways, down, up), radians. The same
+    /// limits as for a sideways turn apply: under 0.45 the face is measured as is, up to `partTurnLimit` it is
+    /// followed relatively from the last straight-on distance with the shoulders as a check, beyond that the body.
+    static func headTurn(yaw: Double, pitch: Double) -> Double {
+        hypot(abs(yaw), max(0, abs(pitch) - pitchDeadband))
+    }
+    /// Size correction for a head turned in any direction: the sideways rule, plus a milder one for tilt (a face
+    /// tilted down or up keeps most of its width, but the detector's box shrinks a little). A field-check
+    /// heuristic, not a measured curve: the flight log now records pitch so it can be measured. Pure, unit-tested.
+    static func headTurnCorrection(yaw: Double, pitch: Double) -> Double {
+        let tilt = min(max(0, abs(pitch) - pitchDeadband), 1.2)
+        return max(0.75, turnedFaceCorrection(yaw: yaw) * max(0.9, pow(cos(tilt), 0.25)))
+    }
+    /// Which way the head is turned, for the status line.
+    static func turnWord(yaw: Double, pitch: Double) -> String {
+        let tilt = max(0, abs(pitch) - pitchDeadband)
+        return tilt > abs(yaw) ? "tilted" : "turned"
+    }
+
     // Object box drift guard.
     private var lastObjectBox: CGRect?
     private var objectRejects = 0
@@ -358,14 +381,93 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         session.delegateQueue = queue
         session.delegate = self
 
-        let config = ARWorldTrackingConfiguration()
         let hasDepthSensor = ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth)
-        if hasDepthSensor { config.frameSemantics = .sceneDepth }
         hasLiDAR = hasDepthSensor
         let sensor = hasDepthSensor
         queue.async { [weak self] in self?.lidar = sensor }
         status = hasDepthSensor ? "Measuring with LiDAR" : "No LiDAR: measuring by size"
-        session.run(config)
+        session.run(worldConfig())
+    }
+
+    private func worldConfig() -> ARWorldTrackingConfiguration {
+        let config = ARWorldTrackingConfiguration()
+        if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) { config.frameSemantics = .sceneDepth }
+        return config
+    }
+
+    // MARK: - Selfie scan (front depth camera)
+
+    /// One selfie-scan measurement: the face's real width as the face detector sees it, from the front depth
+    /// camera's true distance to the eyes. Field, 2 Dec: face sizes differ by about 15 % between people, which
+    /// put focus behind children; the depth camera measures distance directly, no tape needed.
+    struct SelfieSample {
+        var widthM: Double         // detector box width at the face, metres
+        var distanceM: Double      // depth camera to the eyes
+        var level: Bool            // looking straight at the phone (small turn and tilt)
+        var time: TimeInterval
+    }
+    static var selfieSupported: Bool { ARFaceTrackingConfiguration.isSupported }
+    var onSelfieSample: ((SelfieSample?) -> Void)?
+    private var selfieQ = false
+    private var selfieFrames = 0
+
+    /// Face width from the detector's box at a known distance: the inverse of the distance-from-size rule, so the
+    /// width comes out exactly as the tracking will use it. Pure, unit-tested.
+    static func widthFromSelfie(boxWidthPx: Double, focalPx: Double, distanceM: Double) -> Double? {
+        guard boxWidthPx > 20, focalPx > 100, (0.15...1.2).contains(distanceM) else { return nil }
+        return distanceM * boxWidthPx / focalPx
+    }
+
+    func startSelfie() -> Bool {
+        guard Self.selfieSupported, let session else { return false }
+        queue.async { [weak self] in self?.selfieQ = true; self?.selfieFrames = 0 }
+        session.run(ARFaceTrackingConfiguration(), options: [.resetTracking, .removeExistingAnchors])
+        return true
+    }
+
+    func stopSelfie() {
+        guard let session else { return }
+        queue.async { [weak self] in
+            self?.selfieQ = false
+            self?.resetTracking()
+        }
+        session.run(worldConfig(), options: [.resetTracking, .removeExistingAnchors])
+    }
+
+    private func measureSelfie(_ frame: ARFrame) {
+        selfieFrames += 1
+        guard selfieFrames % 3 == 0 else { return }
+        var sample: SelfieSample?
+        if let face = frame.anchors.compactMap({ $0 as? ARFaceAnchor }).first(where: { $0.isTracked }) {
+            // Distance to the eyes (eyeball centres sit about 1.2 cm behind the face's surface).
+            let toWorld = face.transform
+            let l = toWorld * face.leftEyeTransform.columns.3, r = toWorld * face.rightEyeTransform.columns.3
+            let eyes = SIMD3<Float>((l.x + r.x) / 2, (l.y + r.y) / 2, (l.z + r.z) / 2)
+            let cam = frame.camera.transform.columns.3
+            let d = Double(simd_length(eyes - SIMD3<Float>(cam.x, cam.y, cam.z))) - 0.012
+            // The same face detector as the tracking, on the front image; its rotation doesn't matter for the
+            // box width, so try the four and keep the clearest face.
+            let res = frame.camera.imageResolution
+            var best: (conf: Float, widthPx: Double, yaw: Double, pitch: Double)?
+            for o in [CGImagePropertyOrientation.leftMirrored, .rightMirrored, .upMirrored, .downMirrored] {
+                let req = VNDetectFaceRectanglesRequest()
+                req.revision = VNDetectFaceRectanglesRequestRevision3
+                try? VNImageRequestHandler(cvPixelBuffer: frame.capturedImage, orientation: o, options: [:]).perform([req])
+                guard let f = (req.results ?? []).max(by: { $0.boundingBox.width < $1.boundingBox.width }) else { continue }
+                let sideways = o == .leftMirrored || o == .rightMirrored
+                let w = Double(f.boundingBox.width) * Double(sideways ? res.height : res.width)
+                if best == nil || f.confidence > best!.conf {
+                    best = (f.confidence, w, abs(f.yaw?.doubleValue ?? 0), abs(f.pitch?.doubleValue ?? 0))
+                }
+            }
+            let focal = Double(frame.camera.intrinsics[0][0])
+            if let b = best, let w = Self.widthFromSelfie(boxWidthPx: b.widthPx, focalPx: focal, distanceM: d) {
+                sample = SelfieSample(widthM: w, distanceM: d, level: b.yaw < 0.25 && b.pitch < 0.3,
+                                      time: frame.timestamp)
+            }
+        }
+        let out = sample
+        DispatchQueue.main.async { [weak self] in self?.onSelfieSample?(out) }
     }
 
     // MARK: - Choosing what to follow
@@ -474,6 +576,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
     }
 
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
+        if selfieQ { measureSelfie(frame); return }
         updateEgo(frame)
         frameCount += 1
         // Object tracking is cheap. The detectors are heavier, so run them less often.
@@ -620,6 +723,8 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         var confidence = 0.8   // detector confidence combined with size and pose, 0...1
         var torsoPx: CGFloat?  // body only: shoulders-to-hips length, if the hips are visible
         var yaw = 0.0          // face only: head turn, radians (absolute)
+        var pitch = 0.0        // face only: head tilt up/down, radians (as Vision gives it)
+        var turn = 0.0         // face only: combined turn in any direction (`headTurn`)
     }
 
     private func measureDetected(_ frame: ARFrame, reticle: CGRect) -> Outcome {
@@ -632,7 +737,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         }
         if subjectQ == .face {
             diag.faces = candidates.count
-            if let b = best { diag.faceWidthPx = Double(b.sizePx); diag.yaw = b.yaw }
+            if let b = best { diag.faceWidthPx = Double(b.sizePx); diag.yaw = b.yaw; diag.pitch = b.pitch }
         }
         let title = subjectQ.title.lowercased()
 
@@ -665,7 +770,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
             if subjectQ == .face { lastFaceCenter = head; followBox = best.rawBox; followSeen = frame.timestamp }
             // Partly turned (up to about 50 degrees): keep following the FACE, relatively, so the estimate
             // carries on from the last straight-on distance without a jump. The body is for a head turned away.
-            if subjectQ == .face, !lidar, best.yaw < Self.partTurnLimit,
+            if subjectQ == .face, !lidar, best.turn < Self.partTurnLimit,
                let out = partlyTurned(best, frame: frame) {
                 lastSeen = frame.timestamp
                 return out
@@ -682,7 +787,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
             if subjectQ == .face, !lidar, frame.timestamp - lastFaceTime > Self.turnedFaceHold,
                let raw = sizeDistance(sizePx: best.sizePx, frame: frame) {
                 lastSeen = frame.timestamp
-                let d = Double(raw) * Self.turnedFaceCorrection(yaw: best.yaw)
+                let d = Double(raw) * Self.headTurnCorrection(yaw: best.yaw, pitch: best.pitch)
                 return Outcome(distance: Float(d), box: best.rawBox, confidence: Self.turnedFaceConfidence,
                                state: "Face turned: estimating from the side")
             }
@@ -852,7 +957,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         let now = frame.timestamp
         let size = Double(face.sizePx)
         guard size > 1 else { return nil }
-        let corr = Self.turnedFaceCorrection(yaw: face.yaw)
+        let corr = Self.headTurnCorrection(yaw: face.yaw, pitch: face.pitch)
         if now - lastTurnedTime > 1.5 { turnedRef = nil; turnBodyRef = nil }   // a new turn: start again
         var estimate: Double
         var trust = Self.partTurnConfidence
@@ -871,12 +976,13 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         }
         // Second opinion from the shoulders. The face reference is NOT moved when they take over: once the hand
         // comes away the face box grows back and the face-relative estimate is right again by itself.
-        var state = "Following face (turned)"
+        let word = Self.turnWord(yaw: face.yaw, pitch: face.pitch)
+        var state = "Following face (\(word))"
         if let shoulders = shoulderReading(frame, head: CGPoint(x: face.rawBox.midX, y: face.rawBox.midY)) {
             if let ref = turnBodyRef {
                 if let veto = Self.shoulderVeto(face: estimate, faceAtRef: ref.face, bodyAtRef: ref.body, bodyNow: shoulders) {
                     estimate = veto
-                    state = "Following face (turned, checked by shoulders)"
+                    state = "Following face (\(word), checked by shoulders)"
                     diag.check = "veto"
                 }
             } else {
@@ -996,14 +1102,20 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         switch kind {
         case .face:
             let request = VNDetectFaceRectanglesRequest()
+            request.revision = VNDetectFaceRectanglesRequestRevision3    // reports pitch (looking down/up) too
             try? handler.perform([request])
             return (request.results ?? []).map { face -> Candidate in
                 var c = Candidate(rawBox: raw(face.boundingBox), sizePx: face.boundingBox.width * upright.width)
                 // A head turned more than about 25 degrees looks narrower, which reads as further away.
+                // Looking down or up does the same, so both count (`headTurn`).
                 let yaw = abs(face.yaw?.doubleValue ?? 0)
+                let pitch = face.pitch?.doubleValue ?? 0
+                let turn = DepthTracker.headTurn(yaw: yaw, pitch: pitch)
                 c.yaw = yaw
-                c.usable = yaw < 0.45
-                c.confidence = Double(face.confidence) * sizeFactor(c.sizePx) * (1.0 - 0.6 * min(1.0, yaw / 0.45))
+                c.pitch = pitch
+                c.turn = turn
+                c.usable = turn < 0.45
+                c.confidence = Double(face.confidence) * sizeFactor(c.sizePx) * (1.0 - 0.6 * min(1.0, turn / 0.45))
                 return c
             }
 

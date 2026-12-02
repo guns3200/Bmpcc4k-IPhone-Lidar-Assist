@@ -114,6 +114,19 @@ struct FocusMap: Codable, Equatable {
     /// Re-expresses every mark after the assumed subject width changed by `factor` (new / old). A reading is
     /// proportional to the assumed width, so (distance - offset) scales by the same factor and the focus for
     /// the same subject stays exactly the same. Tape (`confirmed`) distances are true distances and stay.
+    /// The same marks placed at their TAPE distances instead of the phone's reading at the time. Field, 2 Dec: the
+    /// marks were made on a face on a laptop screen, whose size is not a real face's, so the readings were off by up
+    /// to 12 % and every child was then focused against that wrong scale. At the tape distance a mark is true
+    /// whoever stood in for it. Nil unless every mark has a tape distance (mixing the two would bend the curve).
+    /// Computed, never saved.
+    var atTapeDistances: FocusMap? {
+        guard !points.isEmpty, points.allSatisfy({ ($0.confirmed ?? 0) > 0.1 }) else { return nil }
+        var m = self
+        for i in m.points.indices { m.points[i].distance = m.points[i].confirmed ?? m.points[i].distance }
+        m.points.sort { $0.inverse < $1.inverse }
+        return m
+    }
+
     mutating func scaleDistances(by factor: Double, offsetM: Double) {
         guard factor.isFinite, factor > 0, abs(factor - 1) > 1e-9 else { return }
         for i in points.indices {

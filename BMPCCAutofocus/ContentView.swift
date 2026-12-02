@@ -96,6 +96,8 @@ struct ContentView: View {
     private func mainPanel(compact: Bool, embedded: Bool) -> some View {
         if controller.bodyLearning != nil {
             BodyLearningPanel(controller: controller)
+        } else if controller.faceScan != nil {
+            FaceScanPanel(controller: controller)
         } else if showWizard {
             CalibrationWizard(controller: controller,
                               camera: controller.camera,
@@ -193,6 +195,81 @@ struct PanelSwipe: ViewModifier {
 }
 
 /// Solo Body calibration in progress: what to do next, and how far along it is. The same words are spoken.
+/// Guided face scan, one window that moves itself on: selfie (front depth camera) -> name -> done, with an
+/// optional check at a distance.
+struct FaceScanPanel: View {
+    @ObservedObject var controller: FocusController
+    @State private var name = ""
+    @State private var checkTape = 1.2
+
+    private func step(_ title: String, _ on: Bool) -> some View {
+        Text(title).font(.caption.weight(on ? .semibold : .regular))
+            .foregroundStyle(on ? Color.primary : Color.secondary)
+    }
+
+    var body: some View {
+        let s = controller.faceScan ?? FocusController.FaceScan(tapeM: 1.2, message: "")
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Face scan").font(.headline)
+                Spacer()
+                Button(s.done ? "Done" : "Cancel") { controller.stopFaceScan() }
+            }
+            HStack(spacing: 6) {
+                step("1 Scan", s.phase == .selfie || (s.phase == .distance && s.savedID == nil))
+                Text("›").foregroundStyle(.secondary)
+                step("2 Name", s.phase == .name)
+                Text("›").foregroundStyle(.secondary)
+                step("3 Done", s.phase == .done || (s.phase == .distance && s.savedID != nil))
+            }
+            Text(s.message).font(.callout)
+            switch s.phase {
+            case .selfie:
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Arm's length, looking straight at the screen. It measures by itself.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            case .distance:
+                Text(String(format: "Stand at %.1f m on the tape (from the camera's sensor mark), facing the phone.", s.tapeM))
+                    .font(.caption).foregroundStyle(.secondary)
+            case .name:
+                TextField("Name", text: $name)
+                    .textFieldStyle(.roundedBorder)
+                    .submitLabel(.done)
+                    .onSubmit { controller.saveScannedPerson(name: name) }
+                    .onAppear { name = s.name }
+                Button {
+                    controller.saveScannedPerson(name: name)
+                } label: {
+                    Label("Save", systemImage: "checkmark").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+            case .done:
+                Button {
+                    controller.stopFaceScan()
+                    controller.autofocusOn = true
+                } label: {
+                    Label("Turn on autofocus", systemImage: "scope").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(controller.camera.state != .connected || !controller.focusCurve.isUsable)
+                if let c = s.checkWidthCm, let w = s.widthCm, abs(c - w) / w > 0.04 {
+                    Button("Use the distance value (\(String(format: "%.1f", c)) cm)") { controller.useDistanceCheck() }
+                } else if s.checkWidthCm == nil, s.savedID != nil, DepthTracker.selfieSupported {
+                    DisclosureGroup("Double-check at a distance (optional)") {
+                        Stepper(String(format: "Stand at %.1f m on the tape", checkTape), value: $checkTape, in: 0.8...2.5, step: 0.1)
+                        Button("Start check") { controller.startDistanceCheck(tapeM: checkTape) }
+                    }
+                    .font(.footnote)
+                }
+            }
+        }
+        .padding(12)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+
 struct BodyLearningPanel: View {
     @ObservedObject var controller: FocusController
 
@@ -862,6 +939,7 @@ struct CalibrationSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var focus: Double = 0.5
     @State private var backupMessage: String?
+    @State private var measureTape = 1.2
     @State private var showRestoreConfirm = false
 
     private var savedText: String {
@@ -997,14 +1075,53 @@ struct CalibrationSheet: View {
 
                 if !tracker.hasLiDAR {
                     Section {
-                        Picker("Filming", selection: Binding(get: { tracker.person }, set: { tracker.person = $0 })) {
+                        Picker("Filming", selection: Binding(get: { tracker.person }, set: { tracker.person = $0; controller.selectPerson(nil) })) {
                             ForEach(PersonSize.allCases, id: \.self) { Text($0.title).tag($0) }
                         }
                         .pickerStyle(.segmented)
                     } header: {
                         Text("Who you're filming")
                     } footer: {
-                        Text("A child's face and shoulders are smaller, so with Adult they read too far away and focus lands behind them. Switch to Child when filming a child. Your marks stay the same. Calibrate with Adult when using the laptop face.")
+                        Text("A child's face and shoulders are smaller, so with Adult they read too far away and focus lands behind them. Switch to Child when filming a child. Your marks stay the same. For an exact fit, scan each person's face under People you film.")
+                    }
+                    Section {
+                        if !controller.people.isEmpty {
+                            ForEach(controller.people) { p in
+                                HStack {
+                                    Image(systemName: controller.activePersonID == p.id ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(controller.activePersonID == p.id ? Color.accentColor : Color.secondary)
+                                        .onTapGesture { controller.selectPerson(p.id) }
+                                    TextField("Name", text: Binding(get: { p.name }, set: { controller.renamePerson(p.id, to: $0) }))
+                                    Text(String(format: "%.1f cm", p.widthCm)).font(.footnote).foregroundStyle(.secondary)
+                                }
+                            }
+                            .onDelete { idx in idx.map { controller.people[$0].id }.forEach(controller.deletePerson) }
+                        }
+                        if !DepthTracker.selfieSupported {
+                            Stepper(String(format: "Scan at %.1f m on the tape", measureTape), value: $measureTape, in: 0.8...2.5, step: 0.1)
+                        }
+                        Button {
+                            controller.startFaceScan(tapeM: measureTape)
+                            dismiss()
+                        } label: {
+                            Label("Scan a face", systemImage: "faceid")
+                        }
+                    } header: {
+                        Text("People you film")
+                    } footer: {
+                        Text(DepthTracker.selfieSupported
+                             ? "Scan each person once, adult or child: one tap, a 3-second selfie with the front camera, then their name. The voice guides you. Tap a name to film that person."
+                             : "Scan each person once, adult or child: one tap, then the voice guides them (stand on the tape mark, look at the phone, hold still). Tap a name to film that person.")
+                    }
+                    Section {
+                        Toggle("Marks follow the tape measure", isOn: Binding(get: { controller.marksFollowTape },
+                                                                              set: { controller.marksFollowTape = $0 }))
+                    } footer: {
+                        Text(controller.marksUseTape
+                             ? "On: your marks sit at the distances you taped, so it doesn't matter whose face (or a face on a screen) you calibrated with. Only the measured face width of the person you film matters."
+                             : controller.marksFollowTape
+                               ? "Some marks have no tape distance, so marks use the phone's readings when they were saved. Mark again with the wizard to use the tape."
+                               : "Off: marks use the phone's readings when they were saved, so calibrate on the person you film.")
                     }
                     Section("Size-based distance (no LiDAR)") {
                         VStack(alignment: .leading) {

@@ -372,3 +372,80 @@ final class ModeRegressionTests: XCTestCase {
         XCTAssertEqual(p.calibratedModes, ["face", "body", "object"])
     }
 }
+
+// MARK: - Marks at tape distances, and measuring a face (field, 2 Dec: calibrated on a face on a laptop screen)
+
+final class TapeDistanceTests: XCTestCase {
+    /// The 2 Dec 08:39 marks: the screen face read 0.741 m at the 0.70 m tape, 1.158 m at 1.20 m, and so on.
+    private func screenFaceMarks() -> FocusMap {
+        var m = FocusMap()
+        for (d, f, tape) in [(0.741, 0.7704, 0.70), (0.899, 0.8253, 0.90), (1.158, 0.8628, 1.20), (1.471, 0.8842, 1.50), (2.070, 0.9110, 2.10)] {
+            m.add(distance: d, focus: f, confirmed: tape)
+        }
+        return m
+    }
+
+    func testMarksMoveToTheirTapeDistancesWithTheSameFocus() {
+        let saved = screenFaceMarks()
+        guard let tape = saved.atTapeDistances else { return XCTFail("every mark has a tape distance") }
+        XCTAssertEqual(tape.points.map { $0.distance }, [2.10, 1.50, 1.20, 0.90, 0.70])
+        XCTAssertEqual(tape.points.map { $0.focus }, [0.9110, 0.8842, 0.8628, 0.8253, 0.7704])
+        XCTAssertEqual(tape.focus(forDistance: 1.20)!, 0.8628, accuracy: 1e-9)
+        XCTAssertEqual(saved.points.count, 5)
+        XCTAssertEqual(saved.focus(forDistance: 1.158)!, 0.8628, accuracy: 1e-9)   // the saved marks are untouched
+    }
+
+    func testOneMarkWithoutATapeDistanceKeepsThePhoneReadings() {
+        var m = screenFaceMarks()
+        m.add(distance: 3.0, focus: 0.93)
+        XCTAssertNil(m.atTapeDistances)
+        XCTAssertNil(FocusMap().atTapeDistances)
+    }
+
+    func testMeasuringAFaceSetsTheWidthThatReadsTheTapeDistance() {
+        let w = FocusController.measuredWidth
+        // Width 15.5 cm, offset 0.20 m: a child at 1.20 m on the tape reads 1.40 m (smaller face, looks further).
+        // phone distances 1.00 true vs 1.20 read: width x 1.00/1.20.
+        XCTAssertEqual(w(15.5, 1.20, 1.40, 0.20)!, 15.5 / 1.2, accuracy: 1e-9)
+        XCTAssertEqual(w(15.5, 1.20, 1.20, 0.20)!, 15.5, accuracy: 1e-12)          // already right: unchanged
+        XCTAssertNil(w(15.5, 1.20, 3.00, 0.20))                                     // not the same face / wrong tape
+        XCTAssertNil(w(15.5, 0.30, 0.35, 0.20))                                     // too close to judge
+        XCTAssertNil(w(0, 1.20, 1.30, 0.20))
+    }
+}
+
+final class FaceScanTests: XCTestCase {
+    /// Scanned people survive a restart exactly, names and widths included.
+    func testScannedPeopleSaveAndLoad() throws {
+        let people = [FocusController.ScannedPerson(name: "Mia", widthCm: 12.4),
+                      FocusController.ScannedPerson(name: "Dad", widthCm: 15.8)]
+        let back = try JSONDecoder().decode([FocusController.ScannedPerson].self, from: JSONEncoder().encode(people))
+        XCTAssertEqual(back, people)
+    }
+
+    /// Selfie scan: the width comes out of the same rule the tracking uses (distance = focal x width / box), so
+    /// a face the selfie measured reads back at exactly the depth camera's distance.
+    func testSelfieWidthIsTheInverseOfTheTrackingRule() {
+        let w = DepthTracker.widthFromSelfie(boxWidthPx: 900, focalPx: 1500, distanceM: 0.25)!
+        XCTAssertEqual(w, 0.15, accuracy: 1e-12)
+        XCTAssertEqual(1500 * w / 900, 0.25, accuracy: 1e-12)
+        XCTAssertNil(DepthTracker.widthFromSelfie(boxWidthPx: 900, focalPx: 1500, distanceM: 2.0))   // not a selfie
+        XCTAssertNil(DepthTracker.widthFromSelfie(boxWidthPx: 10, focalPx: 1500, distanceM: 0.4))
+    }
+
+    /// The selfie result is the median of the steady readings, and says how much they scattered.
+    func testSelfieResultTakesTheMedianAndMeasuresTheSpread() {
+        XCTAssertNil(FocusController.selfieResult([13, 13, 13]))                  // too few readings
+        let steady = FocusController.selfieResult([12.9, 13.0, 13.1, 13.0, 12.95, 13.05, 13.0, 13.02, 12.98, 13.0])!
+        XCTAssertEqual(steady.width, 13.0, accuracy: 1e-9)
+        XCTAssertLessThan(steady.spread, 0.04)
+        let shaky = FocusController.selfieResult([11, 15, 12, 14, 13, 11.5, 14.5, 12.5])!
+        XCTAssertGreaterThan(shaky.spread, 0.04)
+    }
+
+    /// A small child's face fits the width range now (it used to stop at 12 cm).
+    func testFaceWidthRangeFitsSmallChildrenAndAdults() {
+        XCTAssertTrue(Subject.face.widthRange.contains(10.5))
+        XCTAssertTrue(Subject.face.widthRange.contains(16.5))
+    }
+}

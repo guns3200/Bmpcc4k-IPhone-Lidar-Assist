@@ -60,24 +60,25 @@ def tesseract_words(png, psm="11"):
 
 
 def find_readout(screen, duration, tmp):
-    """Box (x, y, w, h) around the 'focus 0.xxx' readout, found by OCR on a few frames."""
-    for frac in (0.5, 0.3, 0.7, 0.15, 0.85):
+    """Box (x, y, w, h) around the 'focus 0.xxx' readout, found by OCR on frames spread over the recording.
+
+    The readout moves sideways when the text beside it changes length, and OCR often catches the word "focus"
+    but not the number, so every sighting of the word counts: the box spans all of them, with room for the
+    number to the right."""
+    boxes = []
+    for k in range(12):
         png = os.path.join(tmp, "probe.png")
-        frame_at(screen, duration * frac, png)
-        words = tesseract_words(png)
-        for i, (text, x, y, w, h, line, block) in enumerate(words):
-            if not text.lower().startswith("focus"):
-                continue
-            box = [x, y, x + w, y + h]
-            same_line = [v for v in words[i + 1:i + 3] if v[5] == line and v[6] == block]
-            if not NUMBER.search(text) and same_line and NUMBER.search(same_line[0][0]):
-                v = same_line[0]
-                box = [min(box[0], v[1]), min(box[1], v[2]), max(box[2], v[1] + v[3]), max(box[3], v[2] + v[4])]
-            elif not NUMBER.search(text):
-                continue
-            pad = max(6, (box[3] - box[1]) // 2)
-            return box[0] - pad, box[1] - pad, box[2] - box[0] + 2 * pad, box[3] - box[1] + 2 * pad
-    return None
+        frame_at(screen, duration * (k + 0.5) / 12, png)
+        for text, x, y, w, h, line, block in tesseract_words(png):
+            if text.lower().startswith("focus"):
+                boxes.append((x, y, x + w, y + h))
+    if not boxes:
+        return None
+    hgt = max(b[3] - b[1] for b in boxes)
+    wid = max(b[2] - b[0] for b in boxes)
+    x0, y0 = min(b[0] for b in boxes) - hgt // 2, min(b[1] for b in boxes) - hgt // 2
+    x1, y1 = max(b[2] for b in boxes) + int(1.6 * wid), max(b[3] for b in boxes) + hgt // 2
+    return max(0, x0), max(0, y0), x1 - max(0, x0), y1 - max(0, y0)
 
 
 def read_screen(screen, box, fps, tmp):
