@@ -95,6 +95,18 @@ struct FocusReading {
     var pairedFaceDistance: Double? = nil
     /// Diagnostics: system uptime when detection finished (same clock as `time`, the frame timestamp).
     var detectedAt: TimeInterval = 0
+    /// Diagnostics: the raw measurements behind this reading (flight log only, never used for focus).
+    var diag = TrackerDiag()
+}
+
+/// Raw measurements behind one reading, written to the flight log so a field test can tell a real move from a
+/// misread (a hand over the mouth shrinks the face box but not the shoulders). Never used to drive focus.
+struct TrackerDiag: Equatable {
+    var faceWidthPx: Double? = nil    // width of the followed face box, pixels of the upright image
+    var yaw: Double? = nil            // head turn reported by Vision, radians (absolute value)
+    var faces = 0                     // faces found in this frame
+    var bodyM: Double? = nil          // shoulders' reading of the same person this frame, metres (no mount offset)
+    var check: String? = nil          // "veto" when the shoulders overrode a turned face that read too far
 }
 
 /// Measures the distance to your subject and follows it.
@@ -206,6 +218,12 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
     /// nothing has been learned live yet, so the body is never "approximate" once Body was calibrated anywhere.
     private var bridgeHint: Double?
     private var lastFaceCenter: CGPoint?
+    /// The box of what is being followed in Face mode (the face, or the body standing in for it) and when it
+    /// was last seen: the "no teleporting" zone for choosing the next face (see `pickFace`).
+    private var followBox: CGRect?
+    private var followSeen: TimeInterval = -100
+    /// A clearly more central face and since when it has been that way (switch after `challengeTime`).
+    private var challenger: (point: CGPoint, since: TimeInterval)?
     private var lastFaceTime: TimeInterval = -100
     private var faceCycles = 0
     private var lastSeen: TimeInterval?     // last time the subject (face OR body) was really seen
@@ -218,6 +236,13 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
     /// only the CHANGE in face width moves the estimate, so the start of a turn never jumps.
     private var turnedRef: (distance: Double, size: Double, corr: Double)?
     private var lastTurnedTime: TimeInterval = -100
+    /// During a partial turn: the shoulders' raw distance and the face estimate at the same moment, the
+    /// reference for the shoulder check (see `shoulderVeto`). nil until a body has been seen in this turn.
+    private var turnBodyRef: (body: Double, face: Double)?
+    /// The most recent shoulder reading of the followed person (raw metres) and when it was taken.
+    private var lastBody: (raw: Double, time: TimeInterval)?
+    /// Flight log only: what this frame measured.
+    private var diag = TrackerDiag()
     private var learnFromFaceQ = false                // solo Body calibration: also measure the face
     /// This person's torso length divided by shoulder width when facing the camera (learned; adults ~1.25).
     private var torsoPerShoulder = 1.25
@@ -233,6 +258,68 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
     /// A head turned less than this (about 50 degrees) is still followed as a FACE, not handed to the body.
     /// Field, 1 Dec: with the hand-off starting at 25 degrees, Face mode spent most of its time on the body.
     static let partTurnLimit = 0.9
+
+    // Which face to follow when none was tapped. Field, 1 Dec: the child moved fast and blurred, the face on
+    // a laptop screen was the only face for a moment, the box jumped to it and then kept it for 7 s because
+    // "nearest to the last face" always pointed at the laptop. People don't teleport.
+    /// Just after losing the followed face, only a face within this much of its box may take over...
+    static let teleportRadius: CGFloat = 0.18
+    /// ...for this long. Meanwhile the body hand-off or a hold covers the gap.
+    static let teleportGrace: TimeInterval = 0.7
+    /// After that, a face is picked up again only if it is this near the centre (not out at the frame edge).
+    static let reacquireRadius: CGFloat = 0.40
+    /// A face this much nearer the centre than the followed one, and at least 80 % as big, held for
+    /// `challengeTime`, becomes the followed face ("keep it near the centre").
+    static let challengeMargin: CGFloat = 0.12
+    static let challengeTime: TimeInterval = 1.0
+
+    // Shoulders as a second opinion on a partly turned face (Test 02, 1 Dec). A hand over the mouth or a
+    // turning head shrinks the face box, so the face reads too FAR. Checked against the child's size in the
+    // camera image: 33.5 s read 1.4 m at about 0.95 m, 50.5 s read 2.2 m at about 1.5 m, both while
+    // "Following face (turned)". Shoulders are not covered by a hand and do not turn with the head.
+    /// The face may read this much further than the shoulders say before the shoulders take over.
+    static let shoulderVetoBand = 0.12
+    /// A shoulder reading older than this is not used; a new one is taken when the last is older than 0.1 s.
+    static let bodyFreshFor: TimeInterval = 0.25
+
+    /// Pure, so it is unit-tested. Compares CHANGES since the reference moment, not absolute distances, so a
+    /// posture or ratio offset that was already there cancels out. `faceAtRef`/`bodyAtRef`: face estimate and
+    /// shoulders' raw distance at the same moment; `bodyNow`: shoulders now. Returns the distance the shoulders
+    /// say (the face estimate scaled by the shoulders' change) when the face reads more than the band further;
+    /// nil keeps the face. A face reading NEARER is always kept: that is not how a face misreads.
+    static func shoulderVeto(face: Double, faceAtRef: Double, bodyAtRef: Double, bodyNow: Double) -> Double? {
+        guard face.isFinite, faceAtRef > 0, bodyAtRef > 0, bodyNow > 0 else { return nil }
+        let shouldersSay = faceAtRef * bodyNow / bodyAtRef
+        return face > shouldersSay * (1 + shoulderVetoBand) ? shouldersSay : nil
+    }
+
+    /// Which detected face to follow in centre mode (nothing tapped). Pure, so it is unit-tested.
+    /// - `follow`: box of what is followed now (nil = nothing yet); `sinceSeen`: seconds since it was seen.
+    /// - Returns the face to follow now (nil = none acceptable) and a more central `challenger`, if any.
+    static func pickFace(_ boxes: [CGRect], follow: CGRect?, sinceSeen: TimeInterval,
+                         centre: CGPoint) -> (index: Int?, challenger: Int?) {
+        guard !boxes.isEmpty else { return (nil, nil) }
+        func mid(_ r: CGRect) -> CGPoint { CGPoint(x: r.midX, y: r.midY) }
+        func toCentre(_ r: CGRect) -> CGFloat { hypot(r.midX - centre.x, r.midY - centre.y) }
+        func score(_ r: CGRect) -> CGFloat { toCentre(r) - 0.5 * r.width }     // central and big = low
+        let all = Array(boxes.indices)
+        guard let follow else {
+            return (all.min { score(boxes[$0]) < score(boxes[$1]) }, nil)        // first pick: any face
+        }
+        let zone = follow.insetBy(dx: -teleportRadius, dy: -teleportRadius)
+        let f = mid(follow)
+        let near = all.filter { zone.contains(mid(boxes[$0])) }
+            .min { hypot(boxes[$0].midX - f.x, boxes[$0].midY - f.y) < hypot(boxes[$1].midX - f.x, boxes[$1].midY - f.y) }
+        if let i = near {
+            let inc = boxes[i]
+            let ch = all.filter { $0 != i && toCentre(boxes[$0]) < toCentre(inc) - challengeMargin
+                                  && boxes[$0].width >= 0.8 * inc.width }
+                .min { score(boxes[$0]) < score(boxes[$1]) }
+            return (i, ch)
+        }
+        guard sinceSeen >= teleportGrace else { return (nil, nil) }
+        return (all.filter { toCentre(boxes[$0]) <= reacquireRadius }.min { score(boxes[$0]) < score(boxes[$1]) }, nil)
+    }
     /// Trust for a partly turned face that continues from a straight-on one (lower than a straight face).
     static let partTurnConfidence = 0.5
 
@@ -336,11 +423,15 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         lastSeen = nil
         carryRef = nil
         turnedRef = nil
+        turnBodyRef = nil
+        lastBody = nil
         lastBodyAccepted = nil
         if !keepBridge {
             bridgeRatio = nil
             lastFaceCenter = nil
+            followBox = nil
         }
+        challenger = nil
         lastObjectBox = nil
         objectRejects = 0
     }
@@ -379,6 +470,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         guard frameCount % ((subjectQ == .object ? 2 : 3) * (hot ? 2 : 1)) == 0 else { return }
 
         let reticle = CGRect(x: 0.47, y: 0.46, width: 0.06, height: 0.08)
+        diag = TrackerDiag()
         let outcome = subjectQ == .object ? measureObject(frame, reticle: reticle)
                                           : measureDetected(frame, reticle: reticle)
         if outcome.lost { resetTracking(keepBridge: true) }
@@ -395,7 +487,8 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
                                   time: timestamp, viaBody: outcome.viaBody,
                                   egoForwardSpeed: egoSpeed, lost: lost,
                                   pairedFaceDistance: outcome.pairedFace.map(Double.init),
-                                  detectedAt: ProcessInfo.processInfo.systemUptime)
+                                  detectedAt: ProcessInfo.processInfo.systemUptime,
+                                  diag: diag)
 
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
@@ -521,7 +614,14 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         let candidates = detect(subjectQ, frame: frame)
         let anchor = lockedPoint ?? lastFaceCenter ?? CGPoint(x: 0.5, y: 0.5)
         func gap(_ r: CGRect) -> CGFloat { hypot(r.midX - anchor.x, r.midY - anchor.y) }
-        let best = candidates.min { gap($0.rawBox) < gap($1.rawBox) }
+        var best = candidates.min { gap($0.rawBox) < gap($1.rawBox) }
+        if subjectQ == .face, !tracking {
+            best = chooseFace(candidates, frame: frame, reticle: reticle)
+        }
+        if subjectQ == .face {
+            diag.faces = candidates.count
+            if let b = best { diag.faceWidthPx = Double(b.sizePx); diag.yaw = b.yaw }
+        }
         let title = subjectQ.title.lowercased()
 
         /// Gives up on a followed subject after `lostAfter` SECONDS without seeing it (face or body).
@@ -550,7 +650,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         guard best.usable else {
             // A turned head is still the person's head: it is the best guide to which body is theirs.
             let head = CGPoint(x: best.rawBox.midX, y: best.rawBox.midY)
-            if subjectQ == .face { lastFaceCenter = head }
+            if subjectQ == .face { lastFaceCenter = head; followBox = best.rawBox; followSeen = frame.timestamp }
             // Partly turned (up to about 50 degrees): keep following the FACE, relatively, so the estimate
             // carries on from the last straight-on distance without a jump. The body is for a head turned away.
             if subjectQ == .face, !lidar, best.yaw < Self.partTurnLimit,
@@ -580,6 +680,8 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         lastSeen = frame.timestamp
         if subjectQ == .face {
             lastFaceCenter = CGPoint(x: best.rawBox.midX, y: best.rawBox.midY)
+            followBox = best.rawBox
+            followSeen = frame.timestamp
             lastFaceTime = frame.timestamp
             carryRef = nil                      // the face is back: the body hand-off is over
             turnedRef = nil
@@ -622,6 +724,8 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         faceCycles += 1
         guard faceCycles % (bridgeRatio == nil ? 2 : 6) == 0 else { return }
         guard let body = nearestBody(frame, anchor: anchor), let bodyD = bodyDistance(body, frame: frame) else { return }
+        lastBody = (Double(bodyD), frame.timestamp)
+        diag.bodyM = Double(bodyD)
         let ratio = faceDistance / Double(bodyD)
         guard ratio > 0.4, ratio < 2.5 else { return }
         bridgeRatio = bridgeRatio.map { 0.8 * $0 + 0.2 * ratio } ?? ratio
@@ -646,6 +750,8 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         // person), so start the hand-off afresh.
         if !recentFace && !unbroken { carryRef = nil }
         let bodyD = Double(bodyF)
+        lastBody = (bodyD, frame.timestamp)
+        diag.bodyM = bodyD
         var approximate = false
         var estimate: Double
         let torsoNow = body.torsoPx.map(Double.init)
@@ -684,9 +790,50 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         let confidence = max(approximate ? 0.32 : 0.36, min(body.confidence, 1.0) * trust * fade)
         lastCarryTime = frame.timestamp
         lastFaceCenter = CGPoint(x: body.rawBox.midX, y: body.rawBox.midY)   // follow the person as they move
+        followBox = body.rawBox
+        followSeen = frame.timestamp
         return Outcome(distance: Float(estimate), box: body.rawBox,
                        confidence: confidence, viaBody: true,
                        state: approximate ? "Face lost: following body (approximate)" : "Face lost: following body")
+    }
+
+    /// Centre mode, Face: applies `pickFace`, times a challenger, and forgets the previous person's
+    /// distances when the face followed changes to someone else.
+    private func chooseFace(_ faces: [Candidate], frame: ARFrame, reticle: CGRect) -> Candidate? {
+        let now = frame.timestamp
+        let pick = Self.pickFace(faces.map(\.rawBox), follow: followBox, sinceSeen: now - followSeen,
+                                 centre: CGPoint(x: reticle.midX, y: reticle.midY))
+        var index = pick.index
+        if let c = pick.challenger {
+            let p = CGPoint(x: faces[c].rawBox.midX, y: faces[c].rawBox.midY)
+            if let ch = challenger, hypot(ch.point.x - p.x, ch.point.y - p.y) < 0.12 {
+                challenger = (p, ch.since)
+                if now - ch.since >= Self.challengeTime { index = c; challenger = nil }
+            } else {
+                challenger = (p, now)
+            }
+        } else {
+            challenger = nil
+        }
+        guard let i = index else { return nil }
+        let chosen = faces[i]
+        // A face outside the followed zone is someone else: nothing remembered about the last person applies.
+        if let zone = followBox?.insetBy(dx: -Self.teleportRadius, dy: -Self.teleportRadius),
+           !zone.contains(CGPoint(x: chosen.rawBox.midX, y: chosen.rawBox.midY)) {
+            newPerson()
+        }
+        return chosen
+    }
+
+    private func newPerson() {
+        carryRef = nil
+        turnedRef = nil
+        turnBodyRef = nil
+        lastBody = nil
+        bridgeRatio = nil
+        lastFaceDistance = nil
+        lastFaceTime = -100
+        challenger = nil
     }
 
     /// A partly turned face (yaw between the straight-on limit and `partTurnLimit`). Continues from the last
@@ -696,7 +843,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         let size = Double(face.sizePx)
         guard size > 1 else { return nil }
         let corr = Self.turnedFaceCorrection(yaw: face.yaw)
-        if now - lastTurnedTime > 1.5 { turnedRef = nil }   // a new turn: start again
+        if now - lastTurnedTime > 1.5 { turnedRef = nil; turnBodyRef = nil }   // a new turn: start again
         var estimate: Double
         var trust = Self.partTurnConfidence
         if let ref = turnedRef {
@@ -712,12 +859,40 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         } else {
             return nil
         }
+        // Second opinion from the shoulders. The face reference is NOT moved when they take over: once the hand
+        // comes away the face box grows back and the face-relative estimate is right again by itself.
+        var state = "Following face (turned)"
+        if let shoulders = shoulderReading(frame, head: CGPoint(x: face.rawBox.midX, y: face.rawBox.midY)) {
+            if let ref = turnBodyRef {
+                if let veto = Self.shoulderVeto(face: estimate, faceAtRef: ref.face, bodyAtRef: ref.body, bodyNow: shoulders) {
+                    estimate = veto
+                    state = "Following face (turned, checked by shoulders)"
+                    diag.check = "veto"
+                }
+            } else {
+                turnBodyRef = (shoulders, estimate)       // first shoulders of this turn: the reference
+            }
+        }
         if let last = lastFaceDistance, now - lastFaceTime < 10 {
             estimate = min(max(estimate, last / 1.6), last * 1.6)
         }
         lastTurnedTime = now
-        return Outcome(distance: Float(estimate), box: face.rawBox, confidence: trust,
-                       state: "Following face (turned)")
+        return Outcome(distance: Float(estimate), box: face.rawBox, confidence: trust, state: state)
+    }
+
+    /// The shoulders' raw distance for the person whose head is at `head`, at most `bodyFreshFor` old. A new
+    /// body reading is taken only when the last one is older than 0.1 s, so the extra detector runs on at most
+    /// every other frame, and only while a head is partly turned.
+    private func shoulderReading(_ frame: ARFrame, head: CGPoint) -> Double? {
+        guard !lidar else { return nil }
+        let now = frame.timestamp
+        let stale = lastBody.map { now - $0.time > 0.1 } ?? true
+        if stale, let body = nearestBody(frame, anchor: head), let d = bodyDistance(body, frame: frame) {
+            lastBody = (Double(d), now)
+            diag.bodyM = Double(d)
+        }
+        guard let b = lastBody, now - b.time <= Self.bodyFreshFor else { return nil }
+        return b.raw
     }
 
     /// The body that belongs to the face (or head) at `anchor`.

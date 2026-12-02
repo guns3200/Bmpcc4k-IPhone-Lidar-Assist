@@ -477,12 +477,13 @@ struct FlightButtons: View {
 
 /// Calibrate → Flight log: start/stop, and the saved logs to share (AirDrop, Files, or upload to Claude).
 struct FlightLogSection: View {
-    let controller: FocusController
+    @ObservedObject var controller: FocusController
     @ObservedObject var flight: FlightRecorder
     @State private var logs: [URL] = FlightRecorder.savedLogs()
 
     var body: some View {
         Section {
+            Toggle("Record automatically while AF is on", isOn: $controller.autoFlightLog)
             if flight.isRecording {
                 Label("Recording: \(flight.rowCount) lines", systemImage: "record.circle.fill").foregroundStyle(.red)
                 Button("Stop recording", role: .destructive) { controller.stopFlightLog(); refresh() }
@@ -497,7 +498,6 @@ struct FlightLogSection: View {
                     }
                     Spacer()
                     ShareLink(item: url) { Image(systemName: "square.and.arrow.up") }
-                        .disabled(flight.isRecording && url == flight.lastFile)
                 }
                 .swipeActions {
                     if !(flight.isRecording && url == flight.lastFile) {
@@ -508,9 +508,9 @@ struct FlightLogSection: View {
         } header: {
             Text("Flight log")
         } footer: {
-            Text("Records every reading, what the engine made of it and every focus command, with exact timing, to a file you can share. Start it before a test, tap Mark at the clap and at each move, then share the file with the camera clip. Also on the main screen (Log). Keeps the last \(FlightRecorder.keepFiles) logs; stops by itself after 60 minutes.")
+            Text("Records every reading, what the engine made of it and every focus command, with exact timing. With the switch on, a log starts by itself when AF goes on and ends a minute after AF goes off, so there is nothing to remember: after filming, share the newest file with the camera clip. Keeps the last \(FlightRecorder.keepFiles) logs.")
         }
-        .onAppear(perform: refresh)
+        .onAppear { flight.flushNow(); refresh() }
         .onChange(of: flight.isRecording) { _ in refresh() }
     }
 

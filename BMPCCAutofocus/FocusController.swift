@@ -17,7 +17,62 @@ final class FocusController: ObservableObject {
     @Published var autofocusOn = false {
         didSet {
             if autofocusOn { snapOnNextUpdate = true }
-            if autofocusOn != oldValue { flight.event(autofocusOn ? "AF on" : "AF off", afOn: autofocusOn) }
+            if autofocusOn != oldValue {
+                afSwitched()                 // may start the automatic log first, so "AF on" is in it
+                flight.event(autofocusOn ? "AF on" : "AF off", afOn: autofocusOn)
+            }
+        }
+    }
+
+    /// Records a flight log by itself whenever AF is on (field, 1 Dec: logs kept being forgotten). On by default.
+    @Published var autoFlightLog: Bool = UserDefaults.standard.object(forKey: "settings.autoFlightLog") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(autoFlightLog, forKey: "settings.autoFlightLog") }
+    }
+    private var flightAutoStarted = false
+    private var flightUserStopped = false
+    private var afOffSince: TimeInterval?
+    private var flightSetup = ""
+    /// An automatic log ends this long after AF was switched off (a pause between takes keeps one file).
+    static let autoLogStopAfter: TimeInterval = 60
+
+    enum AutoLogAction: Equatable { case nothing, start, stop, restart }
+
+    /// What the automatic flight log should do now. Pure, so it is unit-tested. A recording the user
+    /// started by hand is never touched; one the user stopped stays stopped until AF is next switched on.
+    static func autoLogAction(enabled: Bool, afOn: Bool, recording: Bool, autoStarted: Bool,
+                              userStopped: Bool, afOffFor: TimeInterval?, setupChanged: Bool) -> AutoLogAction {
+        if recording {
+            guard autoStarted else { return .nothing }
+            if !afOn, let off = afOffFor, off >= autoLogStopAfter { return .stop }
+            if afOn, setupChanged { return .restart }       // one setup per file, so a replay stays exact
+            return .nothing
+        }
+        return enabled && afOn && !userStopped ? .start : .nothing
+    }
+
+    /// The setup a log's header describes (preset, mode, curve, offset, engine). A change starts a new file.
+    private func flightSetupSignature() -> String {
+        let pts = focusMapForFocusing.points.map { String(format: "%.4f:%.5f", $0.distance, $0.focus) }.joined(separator: ",")
+        return "\(library.activeID)|\(tracker.subject.rawValue)|\(pts)|\(offsetCm)|\(String(describing: activeProfile.shallow))|\(smoothing)|\(tracker.person.rawValue)"
+    }
+
+    private func afSwitched() {
+        let now = ProcessInfo.processInfo.systemUptime
+        if autofocusOn { afOffSince = nil; flightUserStopped = false } else { afOffSince = now }
+        applyAutoLog(checkSetup: autofocusOn)
+    }
+
+    /// Runs on every reading (cheap) and when AF is switched.
+    private func applyAutoLog(checkSetup: Bool = false) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let changed = checkSetup && flight.isRecording && flightAutoStarted && flightSetupSignature() != flightSetup
+        switch Self.autoLogAction(enabled: autoFlightLog, afOn: autofocusOn, recording: flight.isRecording,
+                                  autoStarted: flightAutoStarted, userStopped: flightUserStopped,
+                                  afOffFor: afOffSince.map { now - $0 }, setupChanged: changed) {
+        case .nothing: break
+        case .start: startFlightLog(auto: true)
+        case .stop: stopFlightLog(byUser: false)
+        case .restart: stopFlightLog(byUser: false); startFlightLog(auto: true)
         }
     }
     /// Flight log of the whole pipeline (Diagnostics, or the record button). Off unless started.
@@ -293,6 +348,7 @@ final class FocusController: ObservableObject {
     // MARK: - Live loop (main thread)
 
     private func ingest(_ m: FocusReading) {
+        applyAutoLog()
         if m.lost { engine.reset(); stability.reset() }
         if bodyLearning != nil { learnStep(m) }
         if useNewEngine { ingestEngine(m) } else {
@@ -392,6 +448,11 @@ final class FocusController: ObservableObject {
         row.lensFocus = camera.reportedFocus
         row.lensDistanceM = lensReportedMetres.map { $0.isFinite ? $0 : 1000 }
         row.bluetoothMs = camera.writeRoundTrips.last.map { $0 * 1000 }
+        row.faceWidthPx = m.diag.faceWidthPx
+        row.yaw = m.diag.yaw
+        row.faces = tracker.subject == .face ? m.diag.faces : nil
+        row.bodyM = m.diag.bodyM
+        row.check = m.diag.check ?? ""
         row.status = tracker.status
         flight.log(row, at: m.time)
     }
@@ -444,8 +505,21 @@ final class FocusController: ObservableObject {
         return lines
     }
 
-    func startFlightLog() { flight.start(header: flightHeader()); flight.event("recording started", afOn: autofocusOn) }
-    func stopFlightLog() { flight.event("recording stopped", afOn: autofocusOn); flight.stop() }
+    func startFlightLog(auto: Bool = false) {
+        flight.start(header: flightHeader() + [auto ? "started automatically (AF on)" : "started by hand"])
+        guard flight.isRecording else { return }
+        flightAutoStarted = auto
+        flightUserStopped = false
+        flightSetup = flightSetupSignature()
+        flight.event(auto ? "recording started (auto)" : "recording started", afOn: autofocusOn)
+    }
+    func stopFlightLog(byUser: Bool = true) {
+        guard flight.isRecording else { return }
+        flight.event("recording stopped", afOn: autofocusOn)
+        flight.stop()
+        if byUser && flightAutoStarted { flightUserStopped = true }
+        flightAutoStarted = false
+    }
     /// A user mark in the log (for example the clap, or the start of a move).
     func markFlight(_ text: String = "mark") { flight.event(text, kind: "mark", afOn: autofocusOn) }
 

@@ -24,9 +24,16 @@ struct FlightRow: Equatable {
     var lensFocus: Double? = nil     // focus value the camera last reported
     var lensDistanceM: Double? = nil // focus distance the lens last reported (metadata 12.12)
     var bluetoothMs: Double? = nil   // latest command -> camera reply round trip
+    // Raw measurements behind the reading (TrackerDiag), added 1 Dec after Test 02: they tell a real move
+    // from a misread face. Placed before `status` so the earlier columns keep their positions.
+    var faceWidthPx: Double? = nil   // followed face box width, pixels
+    var yaw: Double? = nil           // head turn, radians
+    var faces: Int? = nil            // faces found in the frame (face mode)
+    var bodyM: Double? = nil         // shoulders' reading of the same person, metres (no mount offset)
+    var check = ""                   // "veto" when the shoulders overrode a turned face
     var status = ""                  // tracker status line (or the event text)
 
-    static let header = "t_s,kind,detect_ms,handoff_ms,raw_m,conf,via_body,lost,engine,smoothed_m,target_m,speed_mps,tau_s,map_focus,commanded,sent,af,lens_focus,lens_dist_m,bt_ms,status"
+    static let header = "t_s,kind,detect_ms,handoff_ms,raw_m,conf,via_body,lost,engine,smoothed_m,target_m,speed_mps,tau_s,map_focus,commanded,sent,af,lens_focus,lens_dist_m,bt_ms,face_px,yaw,faces,body_m,check,status"
 
     var csv: String {
         func n(_ v: Double?, _ digits: Int) -> String {
@@ -37,7 +44,7 @@ struct FlightRow: Equatable {
         // Built one column at a time: one long array literal of mixed expressions is slow for the compiler.
         // Enough digits that a replay of the log reproduces the app's commands (tools/replay checks this).
         var c: [String] = []
-        c.reserveCapacity(21)
+        c.reserveCapacity(26)
         c.append(n(t, 4))
         c.append(kind)
         c.append(n(detectMs, 1))
@@ -58,6 +65,11 @@ struct FlightRow: Equatable {
         c.append(n(lensFocus, 5))
         c.append(n(lensDistanceM, 3))
         c.append(n(bluetoothMs, 1))
+        c.append(n(faceWidthPx, 1))
+        c.append(n(yaw, 3))
+        c.append(faces.map(String.init) ?? "")
+        c.append(n(bodyM, 3))
+        c.append(check)
         c.append(FlightRow.quote(status))
         return c.joined(separator: ",")
     }
@@ -80,7 +92,7 @@ final class FlightRecorder: ObservableObject {
 
     /// Safety stop so a forgotten recording can't fill the phone: 60 min (about 15 MB at 20 readings/s).
     static let maxDuration: TimeInterval = 60 * 60
-    static let keepFiles = 20
+    static let keepFiles = 40         // more, now that logs also record by themselves while AF is on
 
     private let queue = DispatchQueue(label: "flight.recorder", qos: .utility)
     private var handle: FileHandle?
@@ -162,6 +174,9 @@ final class FlightRecorder: ObservableObject {
         let now = ProcessInfo.processInfo.systemUptime
         log(FlightRow(t: 0, kind: kind, afOn: afOn, status: text), at: now)
     }
+
+    /// Writes what is buffered now (before sharing the file that is still being recorded).
+    func flushNow() { if isRecording { flush() } }
 
     private func flush() {
         guard !buffer.isEmpty, let h = handle else { return }

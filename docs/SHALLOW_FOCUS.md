@@ -351,3 +351,51 @@ The flight log header records the ratio and whether the curve was derived; the m
 curve actually used, so replays stay exact.
 
 Unit-tested (BodyFromFaceTests); not yet field-tested.
+
+## 19. Field test 1 Dec (evening): two children, Sigma, Face mode, checked against both clips
+
+Screen recording and camera clip were lined up by their audio (match 0.84, offset 0.03 s) and compared
+second by second: what the phone followed and read, against whether the camera image was sharp.
+
+- Sharp about 50 of the ~65 seconds where sharp focus was possible (the rest is motion blur or no subject).
+- Partly turned faces (new "Following face (turned)"): 0-19 s the boy was mostly in three-quarter view and
+  the camera is sharp throughout. First field confirmation of section 17.
+- **Face on a laptop screen took the box** (73-79 s): the boy blurred while moving, the laptop face was the
+  only face, and "nearest to the last face" then always pointed at the laptop. The camera stayed sharp only
+  because the boy happened to be at the laptop face's distance. **Fixed:** `DepthTracker.pickFace`. After
+  losing the face, only a face within 0.18 of its box may take over during 0.7 s (body hand-off or hold
+  meanwhile); after that only a face within 0.40 of the centre, not one at the frame edge; and a face 0.12
+  nearer the centre and at least 80 % as big, held for 1 s, takes over. A switch to someone else clears
+  what was remembered about the previous person. Tap-to-follow is unchanged. Unit-tested.
+- **Hand over the mouth / head turning reads too far** (32-33 s: about 1.0 m read as 1.3-1.5 m; 50-51 s:
+  about 1.5 m read as 2.2 m; 72 s): the face box shrinks, focus lands behind, the camera is soft. Not
+  fixed yet: the planned fix cross-checks the face against the shoulders (the body does not shrink when a
+  hand covers the face). Needs a flight log to tune.
+- **Walking away, back to the camera** (57-59 s): no face and the body did not take over, so focus held at
+  the old distance while the girl walked away. To investigate with a log.
+- Switching to the girl when the camera panned (39 s): soft for about a second, sharp from 40 s.
+- **Automatic flight log** added: a log starts when AF goes on and ends a minute after AF goes off (setting,
+  on by default); a hand-started log is never touched; a new preset/mode/curve starts a new file so replays
+  stay exact. Keeps 40 logs.
+
+## 20. Second engineering review (1 Dec): shoulder check and raw measurements in the log
+
+Independent distances were measured from the camera clip (the child's ear height, head width at 50.5 s),
+scaled by two sharp reference moments (1.1 m: 155 px, 1.2 m: 139 px; agree within 2 %). Clips lined up by
+audio (offset 0.03 s). Results: the 0.65 m reading at 28 s was right (about 0.68 m). The phone read 22-47 %
+too far at 33.5-34.5 s and 50.5 s, every time in "Following face (turned)".
+
+**Shoulder check** (`DepthTracker.shoulderVeto`, `shoulderReading`, inside `partlyTurned`): during a partial
+turn the shoulders give a second, relative opinion. At the first shoulder reading of the turn the pair
+(shoulders, face estimate) is stored; afterwards, if the face reads more than 12 % further than the face
+estimate scaled by the shoulders' change, the shoulders' value is used. Relative, so a ratio or posture
+offset present at the start cancels; one-sided, because a covered or turning face only ever reads too far;
+the face reference is not moved, so when the hand comes away the face is right again by itself. Costs one
+body-pose detection on at most every other frame, only while a head is partly turned (not measured).
+
+**Flight log**: new columns before `status`: `face_px`, `yaw`, `faces`, `body_m`, `check`. They separate a real
+move (face and shoulders change together) from a misread (only the face changes), and show whether a body
+was found when the girl walked away (57-60 s). `tools/replay` reads them when present.
+
+Unit-tested (`ShoulderCheckTests`); not yet field-tested. Untouched: engine smoothing and prediction,
+driver, Bluetooth, calibration and plans.

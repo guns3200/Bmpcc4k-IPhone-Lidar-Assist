@@ -66,8 +66,11 @@ class Log:
                              ("conf", "conf"), ("smoothed_m", "smoothed_m"), ("target_m", "target_m"),
                              ("speed_mps", "speed"), ("tau_s", "tau"), ("map_focus", "map_focus"),
                              ("commanded", "commanded"), ("lens_focus", "lens_focus"),
-                             ("lens_dist_m", "lens_dist_m"), ("bt_ms", "bt_ms")):
+                             ("lens_dist_m", "lens_dist_m"), ("bt_ms", "bt_ms"),
+                             # raw measurements, logs from 1 Dec 2026 on (absent in older logs: None)
+                             ("face_px", "face_px"), ("yaw", "yaw"), ("faces", "faces"), ("body_m", "body_m")):
                 row[k] = _num(r.get(k_csv))
+            row["check"] = r.get("check", "") or ""
             for k in ("via_body", "lost", "sent", "af"):
                 row[k] = r.get(k) == "1"
             row["engine"] = r.get("engine", "")
