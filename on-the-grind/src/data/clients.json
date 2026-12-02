@@ -1,0 +1,240 @@
+[
+  {
+    "id": "underground_rapper",
+    "name": "Lil Tre$pass",
+    "handle": "@trespass_tha_artist",
+    "avatar": "🎤",
+    "vibe": "Has 340 monthly listeners and the confidence of a Grammy winner.",
+    "payMultiplier": 0.9,
+    "tipChance": 0.1,
+    "tipPct": 0.2,
+    "reactions": {
+      "S": ["YOOOO bro this hard as hell 🔥🔥🔥 my cousin said it look like a Drake video. Sending u the rest + a lil extra fr", "Gang this the one. Posting at midnight. U the only one I'm fw now 💯"],
+      "A": ["This go crazy no cap 🔥 lemme know when u got a Friday open again", "Bro the slow mo part had my mama crying. Real shit"],
+      "B": ["It's cool it's cool. Can u make me look taller in the next one tho", "Aight this solid. The homie Dre wants one too, I'ma send him ur way"],
+      "C": ["Bro why it's so dark 💀 u got another version?", "It's aight. Can u add some smoke effects and like a lambo in post"],
+      "F": ["Bro u lowkey fumbled 😤 I'm only sending half, the hook part was blurry", "My guy… this look like a ring doorbell clip. I'll cashapp u when I get it"]
+    }
+  },
+  {
+    "id": "shop_owner",
+    "name": "Big Mike",
+    "handle": "@fadekings_mike",
+    "avatar": "💈",
+    "vibe": "Owns Fade Kings Barbershop. Wants 'that Instagram look' and will tell you exactly which reel he means.",
+    "payMultiplier": 1.0,
+    "tipChance": 0.35,
+    "tipPct": 0.15,
+    "reactions": {
+      "S": ["BRO. Booked out for 2 weeks off ONE reel. Free cuts for life, I'm serious 💈👑", "My wife said I look like a movie star. You're on retainer now."],
+      "A": ["Clean work young man. That slow-mo lineup shot is going on the website", "Got 3 DMs already asking who shot it. I'm telling everybody"],
+      "B": ["Looks good! Next time get my good side lol (left)", "Solid. Posting it tomorrow after the Saturday rush"],
+      "C": ["It's fine but the clippers sound like a jet engine 😂", "Kinda shaky? My nephew shot one on his phone that looked similar"],
+      "F": ["Bro you cut off my head in the main shot. Gonna pass on posting this one", "The barber chair looks crooked and so does the video. Half pay, sorry man"]
+    }
+  },
+  {
+    "id": "restaurant_owner",
+    "name": "Tía Rosa",
+    "handle": "@tacos_el_ultimo",
+    "avatar": "🌮",
+    "vibe": "Runs the busiest taco truck in the city. Will feed you whether the video is good or not.",
+    "payMultiplier": 1.0,
+    "tipChance": 0.5,
+    "tipPct": 0.1,
+    "reactions": {
+      "S": ["MIJO!!! Line around the block tonight 😭🌮 tacos free FOREVER", "My daughter put it on TikTok and now we have 40,000 views. 40,000!!"],
+      "A": ["Que bonito! The al pastor looks like a commercial. Come eat tonight", "Everybody at church saw it. You are famous now mijo"],
+      "B": ["Very nice! Next time film the salsa more, the salsa is the star", "Good job! Here is your money and 6 tacos"],
+      "C": ["Mmm the meat looks a little gray? It is not gray in real life 😅", "Is ok. My nephew said the music is too loud"],
+      "F": ["Mijo it is so dark I cannot see the food 😢 I will pay you but please eat something", "The customers look scared in the video. Why are they scared"]
+    }
+  },
+  {
+    "id": "flaky_promoter",
+    "name": "DJ Promo",
+    "handle": "@cyphersundays_official",
+    "avatar": "📣",
+    "vibe": "Runs a monthly cypher. Pays in 'exposure', 'networking' and drink tickets that don't work.",
+    "payMultiplier": 1.0,
+    "tipChance": 0.05,
+    "tipPct": 0.0,
+    "reactions": {
+      "S": ["Yo this is CRAZY. I'm putting your @ on every flyer for the rest of the year. Real exposure 💯", "Bro the cypher recap got reposted by a real blog. You up now fam"],
+      "A": ["Fire fam 🔥 told you the exposure was worth it", "Big up. Next one I'll prob be able to pay you (prob)"],
+      "B": ["Appreciate you fam. The exposure gonna come back around trust", "Solid recap! Tagged you in the story (it disappears in 24h)"],
+      "C": ["Kinda mid ngl but I'll still post it… maybe", "Where the drone shots at? I told the artists we had a drone"],
+      "F": ["Yeah I'm not posting this one 😬 no offense", "Bro I got the footage from the homie's phone instead, it's whatever"]
+    }
+  },
+  {
+    "id": "realtor",
+    "name": "Rick",
+    "handle": "@rick_sells_homes",
+    "avatar": "🏠",
+    "vibe": "Real estate agent with a billboard of his own face. Calls every 1-bed condo a 'luxury residence'.",
+    "payMultiplier": 0.95,
+    "tipChance": 0.2,
+    "tipPct": 0.1,
+    "reactions": {
+      "S": ["Closed in 48 hours ABOVE asking. You're my exclusive video guy now, champ 🤝", "Sending this to my whole brokerage. You just made me Agent of the Month"],
+      "A": ["Fantastic stuff. The kitchen looks twice as big. Love it", "Great work, buddy. Got two more listings for you next week"],
+      "B": ["Looks good! Can we zoom in on the granite more next time?", "Solid work. The bathroom looks a little small but that's the bathroom's fault"],
+      "C": ["Hmm the windows are all white? Buyers want to see the view", "It's okay. My last guy had a drone, just saying"],
+      "F": ["The sellers saw it and asked if their house is haunted. Paying you 50%", "Why does the living room look like a crime scene? Not posting this"]
+    }
+  },
+  {
+    "id": "indie_artist",
+    "name": "Nova Rae",
+    "handle": "@novaraemusic",
+    "avatar": "🌙",
+    "vibe": "Indie R&B singer on the verge of blowing up. Has a moodboard. The moodboard is 87 slides.",
+    "payMultiplier": 1.0,
+    "tipChance": 0.25,
+    "tipPct": 0.15,
+    "reactions": {
+      "S": ["I'm literally crying. This is EXACTLY the moodboard. Playlist curators are DMing me 🥹🌙", "My manager said this looks like a $30k video. You're doing the whole album"],
+      "A": ["Obsessed with the car shots!! The light on the hood 😍", "This is so beautiful. Shared to my close friends story already"],
+      "B": ["Love it! Could the grade be a little warmer? Like 2% warmer", "Really pretty. The ending is a bit abrupt but I can live with it"],
+      "C": ["Hmm, it doesn't really match slide 41 of the moodboard…", "It's okay! Some shots feel a little… YouTube vlog?"],
+      "F": ["I don't think I can release this 😔 my label friend said it looks rushed", "Did we not talk about the moodboard? Paying the deposit only"]
+    }
+  },
+  {
+    "id": "podcaster",
+    "name": "Dre & Kev",
+    "handle": "@realtalkdreandkev",
+    "avatar": "🎙️",
+    "vibe": "Two guys, three mics, and very strong opinions about everything.",
+    "payMultiplier": 1.0,
+    "tipChance": 0.2,
+    "tipPct": 0.1,
+    "reactions": {
+      "S": ["Bro our clips got 200k views. 200K. You're the third host now", "Sponsors finally hit us back after seeing the new setup 🙏 we owe you"],
+      "A": ["The three-angle switching is SO clean. We look like a real show", "Audio is crispy fr. Kev's mouth sounds are finally gone"],
+      "B": ["Looks good bro. Kev still says his angle is unflattering", "Solid. Can we get the logo bigger next time?"],
+      "C": ["Why does my mic sound like I'm in a bathroom", "Kinda dark on Kev's side? He's mad about it"],
+      "F": ["Bro the audio is out of sync for the WHOLE episode", "We had to re-record. Paying half and we're not happy about it"]
+    }
+  },
+  {
+    "id": "hype_promoter",
+    "name": "Boosted Nights",
+    "handle": "@boostednights",
+    "avatar": "🏁",
+    "vibe": "Organizes car meets, fight nights and 'events'. Location is sent 20 minutes before start.",
+    "payMultiplier": 1.05,
+    "tipChance": 0.3,
+    "tipPct": 0.2,
+    "reactions": {
+      "S": ["BROOO the flames on the burnout?? 2M VIEWS. You're shooting every meet now 🔥🏁", "The fight promo got shared by a UFC guy. A REAL ONE. Name your price next time"],
+      "A": ["Hard!!! The rolling shots are crazy, everyone's tagging the page", "This hype as hell. Sponsors are gonna eat this up"],
+      "B": ["Good stuff. Needed more donuts tho", "Solid. Can you make the engine sounds louder"],
+      "C": ["Hmm kinda dark. The paint jobs don't really pop", "It's aight. Bro on IG did one with drifting text effects that went crazy"],
+      "F": ["Bro you missed the main burnout?? THE MAIN ONE?", "Footage looks like dashcam lol. Paying you in event merch"]
+    }
+  },
+  {
+    "id": "wedding_family",
+    "name": "The Delgado-Johnson Family",
+    "handle": "@aunt_bev_delgado",
+    "avatar": "💍",
+    "vibe": "Lovely couple. Massive extended family. One uncle has an iPad and nothing to lose.",
+    "payMultiplier": 0.95,
+    "tipChance": 0.4,
+    "tipPct": 0.12,
+    "reactions": {
+      "S": ["The whole family watched it three times and Grandma cried at the first dance 😭💕 thank you SO much", "We sent it to everyone. 4 cousins want you for their weddings now!"],
+      "A": ["Absolutely beautiful. The vows audio gave me chills", "So gorgeous! Uncle Ray's speech even sounds good, which is a miracle"],
+      "B": ["Love it! Can you add more shots of Aunt Bev? She is asking", "Beautiful, thank you! We'll leave a review"],
+      "C": ["It's nice but why is Uncle Ray's iPad in half the shots?", "We were hoping for more of the reception… and less of the parking lot"],
+      "F": ["We can barely hear the vows. The VOWS. 😢", "The bride's mother would like to 'have a conversation' about the edit"]
+    }
+  },
+  {
+    "id": "boxing_coach",
+    "name": "Coach Ike",
+    "handle": "@ironfist_boxingclub",
+    "avatar": "🥊",
+    "vibe": "Runs a gritty boxing gym. Talks like a motivational poster. Respects hard work, hates excuses.",
+    "payMultiplier": 1.0,
+    "tipChance": 0.2,
+    "tipPct": 0.15,
+    "reactions": {
+      "S": ["Champ. That reel got us 30 new sign-ups. You earned a lifetime membership 🥊", "Watched it before every class this week. Kids are fired up. Respect."],
+      "A": ["That's how you do it. Sweat, grit, slow-mo. Respect.", "Strong work. Bag work shot looked like a movie"],
+      "B": ["Good work. Next time get lower, make 'em look bigger", "Solid. You need more cardio though, you were breathing hard"],
+      "C": ["Lighting's flat, kid. My gym's dark but it's not THAT dark", "Decent. You missed the knockout combo though"],
+      "F": ["You flinched. The camera flinched. We're not posting it.", "Come back when you're ready, kid. Half pay."]
+    }
+  },
+  {
+    "id": "label_exec",
+    "name": "Marcus @ Gridlock Records",
+    "handle": "@marcus_gridlock",
+    "avatar": "💿",
+    "vibe": "Label creative director. Speaks only in deadlines and 'per my last email'.",
+    "payMultiplier": 1.0,
+    "tipChance": 0.15,
+    "tipPct": 0.1,
+    "reactions": {
+      "S": ["This is the one. We're pitching it to BET and the DSP editorial team. Let's talk about a yearly deal.", "The artist is thrilled, the label is thrilled, I'm (cautiously) thrilled. Invoice approved within the hour."],
+      "A": ["Great work. Minor notes incoming but this is release-ready.", "Strong delivery. Adding you to our preferred vendor list."],
+      "B": ["Solid. Two rounds of notes coming per my last email.", "Good. Legal needs the release forms by EOD."],
+      "C": ["We'll need a re-edit. The artist feels 'underserved' by the grade.", "Acceptable, but this isn't the look we discussed on the call."],
+      "F": ["We'll be using the B-unit's footage. Invoice reduced per contract clause 7(b).", "Let's circle back on whether this partnership is the right fit."]
+    }
+  },
+  {
+    "id": "tour_manager",
+    "name": "Jules",
+    "handle": "@jules_on_tour",
+    "avatar": "🚌",
+    "vibe": "Touring artist's road manager. Has slept 4 hours a night since 2019. Zero patience, huge heart.",
+    "payMultiplier": 1.0,
+    "tipChance": 0.25,
+    "tipPct": 0.1,
+    "reactions": {
+      "S": ["The artist watched the doc on the bus and went silent for 10 minutes, then said 'that's my life.' You're on the next leg.", "Management wants to submit this to festivals. FESTIVALS."],
+      "A": ["Really honest footage. The green room stuff is gold.", "Great stuff. Bus driver says you're the only crew member who didn't complain"],
+      "B": ["Good work in tough conditions. Thanks for rolling with it.", "Solid. Some audio's rough but that's tour life"],
+      "C": ["We have a lot of shaky crowd footage and not much story", "Fine, but the artist says you 'missed the moments'"],
+      "F": ["Most of the backstage stuff is unusable. Rough tour, rough cut.", "We'll pull from fan footage instead. Half day rate."]
+    }
+  },
+  {
+    "id": "brand_marketer",
+    "name": "Kayla from Hydr8",
+    "handle": "@hydr8_kayla",
+    "avatar": "🥤",
+    "vibe": "Brand marketing lead for an 'energy water' startup. Every sentence includes 'authentic' and 'Gen Z'.",
+    "payMultiplier": 1.0,
+    "tipChance": 0.1,
+    "tipPct": 0.1,
+    "reactions": {
+      "S": ["OBSESSED. Our CPM dropped 60%. The board wants you for Q3 AND Q4 🥤⚡", "Literally the most authentic Gen Z content we've ever had. Sending a bonus + infinite cans"],
+      "A": ["Love this so much! Super on-brand, super authentic.", "Amazing work! Legal approved it first try, which never happens"],
+      "B": ["Great! Can the can be 15% bigger in every shot?", "Nice! The VP wants to 'workshop' the ending but overall yes"],
+      "C": ["Feels a bit… off-brand? Our brand is 'kinetic optimism'", "The product looks kind of warm. Is it warm? It should look cold"],
+      "F": ["We can't run this. The can is out of focus in the hero shot.", "Per our contract we'll be paying the kill fee only. Best of luck!"]
+    }
+  },
+  {
+    "id": "a_and_r",
+    "name": "Simone, A&R",
+    "handle": "@simone_signs",
+    "avatar": "⭐",
+    "vibe": "Major label A&R. Signed three platinum acts. Watches everything at 1.5x and says nothing until the end.",
+    "payMultiplier": 1.0,
+    "tipChance": 0.2,
+    "tipPct": 0.25,
+    "reactions": {
+      "S": ["I showed this to the label president. He asked who shot it. I said your name. Expect a call.", "This is what we've been looking for. Welcome to the roster, director."],
+      "A": ["Very strong. I'm keeping your number at the top of my list.", "You have an eye. Let's do the next showcase together."],
+      "B": ["Competent. I've seen better, I've seen a lot worse.", "Good, not great. The artist liked it though."],
+      "C": ["It's fine. Not the level we need for a showcase.", "The talent outshined the camera work. That shouldn't happen."],
+      "F": ["Thanks for your time.", "We'll be going in a different direction for future showcases."]
+    }
+  }
+]

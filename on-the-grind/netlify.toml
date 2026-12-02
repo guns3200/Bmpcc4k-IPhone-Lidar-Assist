@@ -1,0 +1,4 @@
+# Netlify: set "Base directory" to on-the-grind in the site settings.
+[build]
+  command = "npm run build"
+  publish = "dist"

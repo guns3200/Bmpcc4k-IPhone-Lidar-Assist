@@ -1,0 +1,547 @@
+[
+  {
+    "id": "sd_card_corrupt",
+    "phase": "onset",
+    "title": "SD Card Full / Corrupted",
+    "emoji": "💾",
+    "description": "Mid-take the camera flashes CARD ERROR. The last 40 minutes of footage are now a mystery. Everyone is staring at you.",
+    "bypass": {
+      "perks": ["ssd"],
+      "text": "You're recording straight to the External NVMe SSD. 1TB of space, zero errors. You don't even notice there was a problem.",
+      "outcome": { "text": "SSD saved the day. Crew thinks you're a wizard.", "quality": 3, "rep": 1 }
+    },
+    "weightBoost": { "perks": ["flakyMedia"], "weight": 3 },
+    "choices": [
+      {
+        "id": "recovery",
+        "label": "Run recovery software on the laptop",
+        "description": "Sit in the car with your laptop and pray to the data recovery gods while the artist waits.",
+        "check": { "stat": "reliability", "difficulty": 5 },
+        "energyCost": 5,
+        "success": { "text": "Recovered 90% of the clips. You only lost the bloopers. Nobody needs to know.", "quality": 0 },
+        "failure": { "text": "Recovered 14 thumbnails and a .tmp file. You reshoot the hook in a rush.", "quality": -12, "rep": -2 }
+      },
+      {
+        "id": "reshoot",
+        "label": "Format and reshoot everything",
+        "description": "Admit it, format the card and run the whole thing again. Costs energy and patience.",
+        "energyCost": 12,
+        "success": { "text": "Second time around the artist actually knows the lyrics. It's… better?", "quality": -3, "rep": 1 }
+      },
+      {
+        "id": "phone_backup",
+        "label": "Borrow the homie's phone as B-cam",
+        "description": "Finish the shoot on someone's cracked iPhone. Street credibility might sell it as 'raw'.",
+        "check": { "stat": "streetCred", "difficulty": 6 },
+        "success": { "text": "You call it a 'lo-fi aesthetic choice.' Everyone nods. Genius.", "quality": -2, "rep": 2 },
+        "failure": { "text": "The phone footage is vertical, 30fps and has a crack running through the artist's face.", "quality": -10, "rep": -3 }
+      }
+    ]
+  },
+  {
+    "id": "harsh_sun",
+    "phase": "onset",
+    "title": "Harsh Midday Sun / Blown Highlights",
+    "emoji": "☀️",
+    "description": "It's 12:30 PM, zero clouds, and the zebras are on everything. The sky is pure white and the talent is squinting like they owe money.",
+    "conditions": { "timeOfDay": ["day"] },
+    "bypass": {
+      "perks": ["nd", "cinema"],
+      "text": "Twist of the ND / cinema dynamic range to the rescue. Highlights roll off smoothly and you keep shooting wide open like it's golden hour.",
+      "outcome": { "text": "Highlights protected. Shot looks expensive.", "quality": 5, "rep": 1 }
+    },
+    "choices": [
+      {
+        "id": "stop_down",
+        "label": "Stop down to f/16 and crank the shutter",
+        "description": "It'll be exposed… and look like a 2009 news report. Choppy and deep focus.",
+        "check": { "stat": "cinematicLook", "difficulty": 5 },
+        "success": { "text": "Not cinematic, but crisp and usable. You grade it 'documentary style'.", "quality": -2 },
+        "failure": { "text": "Everything is sharp, stuttery and somehow still blown out. Rough.", "quality": -10 }
+      },
+      {
+        "id": "find_shade",
+        "label": "Move everything into the shade",
+        "description": "Relocate under a bridge / awning. Costs time and energy, but the light is soft.",
+        "check": { "stat": "reliability", "difficulty": 5 },
+        "energyCost": 8,
+        "success": { "text": "Under the overpass the light is soft and moody. Accidental masterpiece.", "quality": 3 },
+        "failure": { "text": "The shade moves faster than you. Half the shots are shade, half are nuclear.", "quality": -7 }
+      },
+      {
+        "id": "buy_nd",
+        "label": "Uber to the camera store for a cheap ND",
+        "description": "Spend cash on a gas-station-grade ND filter. It might add a magenta cast.",
+        "costCash": 45,
+        "success": { "text": "Cheap ND works. Slight purple tint, but you call it 'vibes'.", "quality": 1 }
+      }
+    ]
+  },
+  {
+    "id": "cops_rollup",
+    "phase": "onset",
+    "title": "Cops / Security Roll Up",
+    "emoji": "🚨",
+    "description": "Red and blue lights. \"Who's in charge here? You got a permit for all this?\" Nobody pulled a permit. Everyone points at you.",
+    "choices": [
+      {
+        "id": "talk",
+        "label": "Talk your way out",
+        "description": "Calm voice, big smile, show them the reel. 'Student film, officer.' Street cred and reputation do the talking.",
+        "check": { "stat": "streetCred", "difficulty": 6 },
+        "success": { "text": "Turns out the officer's nephew raps. You give him your card. He gives you 20 more minutes.", "quality": 2, "rep": 4 },
+        "failure": { "text": "\"Student film\" with 15 guys and a fog machine doesn't land. Shoot's over, ticket's written.", "quality": -12, "rep": -3, "cash": -75 }
+      },
+      {
+        "id": "pack_fast",
+        "label": "Pack up FAST and run",
+        "description": "Bag everything in 90 seconds and grab the last shots from the car. A reliable rig survives being thrown into a trunk.",
+        "check": { "stat": "reliability", "difficulty": 6 },
+        "energyCost": 6,
+        "success": { "text": "Packed in 74 seconds. Got the last chorus from the backseat. Legend behavior.", "quality": -2, "rep": 2, "wear": 4 },
+        "failure": { "text": "The tripod leg snaps in the trunk lid and the lens cap is gone forever.", "quality": -8, "wear": 12 }
+      },
+      {
+        "id": "relocate_pay",
+        "label": "Relocate & pay for a quick location",
+        "description": "Pay a nearby shop owner to finish in their lot. Costs cash, guaranteed to work.",
+        "costCash": 60,
+        "success": { "text": "The liquor store owner lets you finish out back for $60 and a shoutout in the credits.", "quality": 0, "rep": 1 }
+      }
+    ]
+  },
+  {
+    "id": "artist_late",
+    "phase": "onset",
+    "title": "Artist Shows Up 3 Hours Late",
+    "emoji": "⏰",
+    "description": "The artist rolls up three hours late with 8% phone battery and demands \"movie-level slow-mo and night shots like that one video.\" The sun is gone.",
+    "choices": [
+      {
+        "id": "slowmo",
+        "label": "Deliver the slow-mo money shots",
+        "description": "Requires a camera that shoots high frame rates. Slow-mo burns light fast.",
+        "requiresPerk": ["slowmo"],
+        "check": { "stat": "lowLight", "difficulty": 6 },
+        "success": { "text": "120fps chain swing under the streetlight. The artist screams. This is the thumbnail.", "quality": 10, "rep": 4 },
+        "failure": { "text": "Slow-mo is so dark and noisy it looks like found footage. Artist is unimpressed.", "quality": -6 }
+      },
+      {
+        "id": "light_it",
+        "label": "Light the night with what you've got",
+        "description": "Throw up whatever lights you have and use car headlights as fill.",
+        "check": { "stat": "lowLight", "difficulty": 5 },
+        "energyCost": 8,
+        "success": { "text": "Headlights as backlight, RGB as rim. It looks intentional. It was not.", "quality": 6, "rep": 2 },
+        "failure": { "text": "The artist is a floating silhouette and a pair of white sneakers.", "quality": -10, "rep": -2 }
+      },
+      {
+        "id": "push_back",
+        "label": "Set boundaries: charge overtime",
+        "description": "Politely invoice for the 3 hours you sat in the car. Needs real street cred to land.",
+        "check": { "stat": "streetCred", "difficulty": 7 },
+        "success": { "text": "\"Aight that's fair\" and he pays the OT. You've never felt more like a professional.", "cash": 40, "rep": 3 },
+        "failure": { "text": "\"Bro you being weird\" and the energy on set dies. He leaves after two takes.", "quality": -8, "rep": -4 }
+      }
+    ]
+  },
+  {
+    "id": "entourage_crowd",
+    "phase": "onset",
+    "title": "Entourage Crowds the Lens",
+    "emoji": "👥",
+    "description": "Fifteen guys, three of whom you've never seen, all leaning into the lens doing the same hand gesture. One of them is holding a pit bull named Lambo.",
+    "choices": [
+      {
+        "id": "command",
+        "label": "Take command of the set",
+        "description": "Call action like a real director. Street cred decides if anybody listens.",
+        "check": { "stat": "streetCred", "difficulty": 5 },
+        "success": { "text": "\"Aight y'all, back row, LOOK MEAN.\" Perfect composition. Lambo hits his mark.", "quality": 7, "rep": 3 },
+        "failure": { "text": "Nobody listens. You get 40 seconds of the back of a guy's fitted hat.", "quality": -8, "rep": -2 }
+      },
+      {
+        "id": "gimbal_weave",
+        "label": "Weave through on the gimbal",
+        "description": "Use a stabilizer to move through the crowd and make the chaos look intentional.",
+        "requiresPerk": ["gimbal"],
+        "success": { "text": "One-take oner through the whole crew. The comments are going to be all fire emojis.", "quality": 9, "rep": 3, "energy": -4 }
+      },
+      {
+        "id": "go_wide",
+        "label": "Go wide and lean into it",
+        "description": "Shoot it wide and call it 'the crew shot'. Lens quality and look determine if it works.",
+        "check": { "stat": "cinematicLook", "difficulty": 5 },
+        "success": { "text": "Wide shot of the whole crew under a streetlight. Album-cover energy.", "quality": 4, "rep": 1 },
+        "failure": { "text": "Fifteen tiny blurry dudes and a parking lot. Very 'security camera'.", "quality": -6 }
+      }
+    ]
+  },
+  {
+    "id": "battery_dead",
+    "phase": "onset",
+    "title": "Battery Dies Mid-Take",
+    "emoji": "🔋",
+    "description": "Perfect take, artist is in the zone, and the screen goes black. Your only battery is at 0%. It was at 60% ten minutes ago, allegedly.",
+    "bypass": {
+      "perks": ["vmount"],
+      "text": "The V-Mount brick on the back of the rig has 7 hours left. You also charge the artist's phone. Hero.",
+      "outcome": { "text": "V-Mount kept rolling. Artist's phone at 100%.", "quality": 3, "rep": 2 }
+    },
+    "choices": [
+      {
+        "id": "swap",
+        "label": "Swap in a spare battery",
+        "description": "Pull a spare from your bag (if you bought any).",
+        "requiresPerk": ["spareBatteries"],
+        "success": { "text": "Swapped in 8 seconds. The artist didn't even notice.", "quality": 0 }
+      },
+      {
+        "id": "car_charge",
+        "label": "Charge in the car between takes",
+        "description": "Idle the car with a USB adapter and shoot in 4-minute bursts. Slow and painful.",
+        "check": { "stat": "reliability", "difficulty": 5 },
+        "energyCost": 8,
+        "success": { "text": "Bursts of 4 minutes. You get it done, barely.", "quality": -3 },
+        "failure": { "text": "The car's lighter socket is dead too. You lose the best light of the day.", "quality": -10, "rep": -2 }
+      },
+      {
+        "id": "buy_battery",
+        "label": "Run to the store for a battery",
+        "description": "Buy a battery at the nearest electronics store (at crime-scene markup).",
+        "costCash": 50,
+        "success": { "text": "$50 battery that says 'Panasonix'. It works.", "quality": -1 }
+      }
+    ]
+  },
+  {
+    "id": "rental_clock",
+    "phase": "onset",
+    "title": "The 2-Hour Rental Clock",
+    "emoji": "🏎️",
+    "description": "45 minutes in, the rental guy taps his watch. You still need rollers, close-ups and the hero shot. Every minute over is $5 off your fee.",
+    "choices": [
+      {
+        "id": "gimbal_roller",
+        "label": "Gimbal rollers out the window",
+        "description": "Hang out of the passenger window on the gimbal for buttery car-to-car shots.",
+        "requiresPerk": ["gimbal"],
+        "check": { "stat": "reliability", "difficulty": 5 },
+        "success": { "text": "Butter-smooth rollers. The car looks like it's floating. Done with 20 minutes to spare.", "quality": 10, "rep": 3 },
+        "failure": { "text": "You nailed the shot, but went 15 minutes over.", "quality": 4, "payoutMult": 0.9 }
+      },
+      {
+        "id": "shot_list",
+        "label": "Rip through a tight shot list",
+        "description": "Lock off, get the essentials, no experiments. Reliability is everything.",
+        "check": { "stat": "reliability", "difficulty": 6 },
+        "success": { "text": "Every shot on the list, done with 4 minutes left. Clean.", "quality": 3, "rep": 2 },
+        "failure": { "text": "Ran 30 minutes over. Nova covers it out of your fee.", "quality": -2, "payoutMult": 0.85, "rep": -2 }
+      },
+      {
+        "id": "sweet_talk",
+        "label": "Sweet-talk the rental guy",
+        "description": "Compliment his car, offer him a cameo. Street cred might buy 30 more minutes.",
+        "check": { "stat": "streetCred", "difficulty": 6 },
+        "success": { "text": "He gets a cameo in the hood shot and gives you an extra hour. Absolute W.", "quality": 6, "rep": 2 },
+        "failure": { "text": "\"Clock's the clock, boss.\" He takes the keys mid-take.", "quality": -9 }
+      }
+    ]
+  },
+  {
+    "id": "audio_hum",
+    "phase": "onset",
+    "title": "Mystery 60Hz Hum in the Audio",
+    "emoji": "🔊",
+    "description": "Headphones on and there's a deep buzz under every word. The fridge? The neon sign? The dryer in the corner that just started its 90-minute cycle?",
+    "bypass": {
+      "perks": ["wirelessAudio"],
+      "text": "Lavs right on the talent with 32-bit float backup. The hum barely registers, and a notch filter cleans the rest.",
+      "outcome": { "text": "Clean audio. Talent sounds like NPR.", "quality": 4, "rep": 1 }
+    },
+    "choices": [
+      {
+        "id": "hunt",
+        "label": "Hunt down the source",
+        "description": "Unplug things one by one until it stops. Takes energy and a trained ear.",
+        "check": { "stat": "audioPro", "difficulty": 4 },
+        "energyCost": 6,
+        "success": { "text": "It was the mini fridge. You unplug it and tape a note to it so you don't forget (you forget).", "quality": 3 },
+        "failure": { "text": "You unplug everything including the router. The hum remains. It is eternal.", "quality": -8 }
+      },
+      {
+        "id": "fix_in_post",
+        "label": "\"We'll fix it in post\"",
+        "description": "Famous last words. Audio cleanup will hurt later.",
+        "success": { "text": "You noise-reduce it later. Everyone now sounds like they're underwater.", "quality": -6 }
+      },
+      {
+        "id": "rent_mic",
+        "label": "Rent a proper mic for the day",
+        "description": "Rush a rental from the local audio shop.",
+        "costCash": 70,
+        "success": { "text": "Rental shotgun on a boom. Crisp, clean, done.", "quality": 2 }
+      }
+    ]
+  },
+  {
+    "id": "ipad_uncle",
+    "phase": "onset",
+    "title": "Uncle Ray and His iPad",
+    "emoji": "📱",
+    "description": "During the vows, Uncle Ray stands up in the center aisle holding a 2014 iPad over his head. He is directly in your shot. He will not be moving.",
+    "choices": [
+      {
+        "id": "diplomacy",
+        "label": "Diplomatically relocate Uncle Ray",
+        "description": "Whisper something kind and firm. Street cred and charm required.",
+        "check": { "stat": "streetCred", "difficulty": 6 },
+        "success": { "text": "\"Ray, you're getting a better angle from over here.\" He moves. He thanks you. Family hero.", "quality": 5, "rep": 3 },
+        "failure": { "text": "Ray does not appreciate being 'managed'. He moves closer.", "quality": -8, "rep": -2 }
+      },
+      {
+        "id": "reposition",
+        "label": "Reposition fast for a new angle",
+        "description": "Sprint to the side with a reliable setup and grab the shot from a new angle.",
+        "check": { "stat": "reliability", "difficulty": 6 },
+        "energyCost": 6,
+        "success": { "text": "Side angle with Ray as a soft foreground element. Weirdly beautiful.", "quality": 4 },
+        "failure": { "text": "You trip over the sound cable and miss the ring exchange.", "quality": -12, "rep": -3 }
+      },
+      {
+        "id": "crop_later",
+        "label": "Keep rolling, crop him out later",
+        "description": "Punch in during the edit. Only works if your footage has resolution to spare.",
+        "check": { "stat": "cinematicLook", "difficulty": 6 },
+        "success": { "text": "4K punch-in saves it. Ray who?", "quality": 0 },
+        "failure": { "text": "The crop is so tight it's basically just the bride's nostrils.", "quality": -9 }
+      }
+    ]
+  },
+  {
+    "id": "chatty_customer",
+    "phase": "onset",
+    "title": "The Customer Who Won't Stop Talking",
+    "emoji": "🗣️",
+    "description": "A regular plants himself next to you and narrates your entire shoot. Loudly. About crypto. Every take has his voice in it.",
+    "choices": [
+      {
+        "id": "recruit",
+        "label": "Recruit him as talent",
+        "description": "Put him IN the video. Sometimes chaos is content.",
+        "check": { "stat": "streetCred", "difficulty": 4 },
+        "success": { "text": "He's a natural. His one-liner becomes the hook of the reel.", "quality": 6, "rep": 2 },
+        "failure": { "text": "He freezes the second the camera's on him, then explains Bitcoin to the lens.", "quality": -4 }
+      },
+      {
+        "id": "mic_tight",
+        "label": "Mic up tight and keep going",
+        "description": "Get the mic close enough that he's background noise.",
+        "check": { "stat": "audioPro", "difficulty": 3 },
+        "success": { "text": "Tight audio. He's just faint ambience now. Like a podcast in another room.", "quality": 2 },
+        "failure": { "text": "Every clip has a guy faintly saying 'to the moon' in it.", "quality": -6 }
+      },
+      {
+        "id": "buy_lunch",
+        "label": "Buy him lunch to go away",
+        "description": "Bribery is a production skill.",
+        "costCash": 15,
+        "success": { "text": "He leaves happy with a burrito. Peace returns.", "quality": 1 }
+      }
+    ]
+  },
+  {
+    "id": "promoter_ghosts",
+    "phase": "onset",
+    "title": "Promoter Ghosts Mid-Shoot",
+    "emoji": "👻",
+    "description": "DJ Promo leaves 'to grab extension cords' and stops answering texts. Eight artists are looking at you to run the show.",
+    "choices": [
+      {
+        "id": "run_show",
+        "label": "Run the whole show yourself",
+        "description": "Direct, light and shoot eight artists solo. Huge energy drain, huge rep if it works.",
+        "check": { "stat": "streetCred", "difficulty": 5 },
+        "energyCost": 10,
+        "success": { "text": "You ran it like a real production. Three of the artists ask for your number.", "quality": 6, "rep": 8 },
+        "failure": { "text": "Chaos. Two artists fight over the order. One leaves.", "quality": -8, "rep": -2 }
+      },
+      {
+        "id": "keep_simple",
+        "label": "Keep it simple: one angle, one light",
+        "description": "Lock off and let the artists do their thing.",
+        "check": { "stat": "reliability", "difficulty": 4 },
+        "success": { "text": "Simple, clean, consistent. Nobody complains.", "quality": 1 },
+        "failure": { "text": "Locked-off angle has a pillar in the middle of it. Oops.", "quality": -6 }
+      },
+      {
+        "id": "leave",
+        "label": "Pack it up and dip",
+        "description": "No promoter, no shoot. Save your energy.",
+        "success": { "text": "You leave with half a cypher and your dignity.", "quality": -10, "rep": -3, "energy": 8 }
+      }
+    ]
+  },
+
+  {
+    "id": "post_standard",
+    "phase": "post",
+    "title": "The Edit",
+    "emoji": "🎬",
+    "description": "Footage is offloaded. The client is waiting. How much of your soul goes into this edit?",
+    "choices": [
+      {
+        "id": "quick",
+        "label": "Quick turnaround",
+        "description": "Cut it fast and deliver tomorrow. Clients love speed.",
+        "energyCost": 3,
+        "success": { "text": "Delivered in 18 hours. Client is impressed by the speed.", "quality": 0, "rep": 2 }
+      },
+      {
+        "id": "grade",
+        "label": "Take your time and grade it properly",
+        "description": "Proper color grade, sound mix, the works. Costs energy.",
+        "energyCost": 10,
+        "check": { "stat": "cinematicLook", "difficulty": 4 },
+        "success": { "text": "The grade takes it from 'video' to 'film'. You stare at it for 20 minutes.", "quality": 7 },
+        "failure": { "text": "You over-graded it into teal-and-orange oblivion. It's fine. It's fine.", "quality": 2 }
+      },
+      {
+        "id": "trendy",
+        "label": "Add trendy whoosh transitions",
+        "description": "Spin transitions, glitch effects, speed ramps. Either viral or cringe.",
+        "check": { "stat": "streetCred", "difficulty": 5 },
+        "success": { "text": "Speed ramp on the beat drop is so clean it gets reposted by an editing page.", "quality": 5, "rep": 3, "portfolio": 4 },
+        "failure": { "text": "Eleven spin transitions in 30 seconds. Viewers report motion sickness.", "quality": -6 }
+      }
+    ]
+  },
+  {
+    "id": "raw_footage_tonight",
+    "phase": "post",
+    "title": "Client Demands \"Raw Footage Tonight\"",
+    "emoji": "📩",
+    "description": "\"Yo send me all the raw footage tonight I wanna see it\" (11:47 PM). You know exactly what happens next: an ungraded clip on their story with your name on it.",
+    "choices": [
+      {
+        "id": "boundaries",
+        "label": "Politely set boundaries",
+        "description": "\"Raw files aren't included, but I'll have a preview for you in 48h.\" Needs street cred to stick.",
+        "check": { "stat": "streetCred", "difficulty": 5 },
+        "success": { "text": "\"Aight bet, that's professional.\" They respect it. You get to finish properly.", "quality": 5, "rep": 3 },
+        "failure": { "text": "\"Bro it's MY video.\" They're annoyed and knock the pay down.", "quality": 0, "payoutMult": 0.85, "rep": -2 }
+      },
+      {
+        "id": "all_nighter",
+        "label": "Pull an all-nighter for a rough cut",
+        "description": "Cut a rough edit by sunrise. Huge energy cost but they get something good.",
+        "energyCost": 15,
+        "success": { "text": "Rough cut delivered at 6:12 AM. They post it with your tag. Exhausted but proud.", "quality": 4, "rep": 4 }
+      },
+      {
+        "id": "send_raw",
+        "label": "Just send the raw files",
+        "description": "WeTransfer the whole card. What could possibly go wrong?",
+        "success": { "text": "They post an ungraded flat-LOG clip on their story. 'Shot by you'. Everyone thinks it's gray on purpose.", "quality": -8, "rep": -3 }
+      }
+    ]
+  },
+  {
+    "id": "fix_it_in_post",
+    "phase": "post",
+    "title": "\"Can You Fix the Whole Vibe in Post?\"",
+    "emoji": "🪄",
+    "description": "\"Can you make it look like it's raining and like we're in Tokyo? Also add a lambo.\" Edit budget: $0.",
+    "choices": [
+      {
+        "id": "youtube_school",
+        "label": "Learn VFX on YouTube at 3 AM",
+        "description": "Watch 6 tutorials and try. Your footage quality determines if it holds up.",
+        "check": { "stat": "cinematicLook", "difficulty": 6 },
+        "energyCost": 14,
+        "success": { "text": "Stock rain + neon grade + a 3D lambo from a free asset pack. It actually slaps.", "quality": 8, "rep": 4, "portfolio": 4 },
+        "failure": { "text": "The rain falls upward. The lambo is floating. It's going viral for the wrong reasons.", "quality": -8, "rep": -2 }
+      },
+      {
+        "id": "charge_fee",
+        "label": "Quote a post-production fee",
+        "description": "\"VFX is a separate line item.\" Street cred decides if they pay or walk.",
+        "check": { "stat": "streetCred", "difficulty": 6 },
+        "success": { "text": "They pay the post fee without blinking. Who knew you could just ask?", "cash": 80, "rep": 2 },
+        "failure": { "text": "\"Nah that should be included.\" Awkward. They tank your review.", "rep": -4, "payoutMult": 0.9 }
+      },
+      {
+        "id": "lut_pray",
+        "label": "Slap a LUT on it and pray",
+        "description": "A free 'cinematic' LUT and a vignette. Hope for the best.",
+        "success": { "text": "Orange skin, teal shadows, vignette like a peephole. Client: 'it's cool I guess.'", "quality": -3 }
+      }
+    ]
+  },
+  {
+    "id": "endless_revisions",
+    "phase": "post",
+    "title": "Revision Request #14",
+    "emoji": "🔁",
+    "description": "\"Love it!! Just a few small tweaks\" followed by a 47-bullet list including 'make the sky more blue but also more sunset'.",
+    "choices": [
+      {
+        "id": "grind",
+        "label": "Grind through every note",
+        "description": "Do all 47. Costs energy, but the client is happy.",
+        "energyCost": 12,
+        "success": { "text": "All 47 notes done. Revision #15 says 'actually can we go back to v1'. You laugh. You cry.", "quality": 3, "rep": 3 }
+      },
+      {
+        "id": "contract",
+        "label": "Point to the 2-revision limit",
+        "description": "You put it in the contract. Did you, though? Street cred helps.",
+        "check": { "stat": "streetCred", "difficulty": 5 },
+        "success": { "text": "They respect the contract. You do the top 5 notes and call it done.", "quality": 1, "rep": 2 },
+        "failure": { "text": "\"What contract?\" There was no contract. They withhold 20% until it's 'right'.", "payoutMult": 0.8, "rep": -2 }
+      },
+      {
+        "id": "upsell",
+        "label": "Upsell a 'Director's Cut' version",
+        "description": "Pitch an extended premium cut for extra money.",
+        "check": { "stat": "cinematicLook", "difficulty": 6 },
+        "energyCost": 6,
+        "success": { "text": "They pay extra for the 'Director's Cut'. It's the same video with 4 more seconds.", "cash": 60, "quality": 2 },
+        "failure": { "text": "They don't bite and now think you're trying to finesse them.", "rep": -2 }
+      }
+    ]
+  },
+  {
+    "id": "song_changed",
+    "phase": "post",
+    "title": "Artist Changed the Song",
+    "emoji": "🎵",
+    "description": "\"Ayo we switched the song, the new one is way harder. Same video tho, just sync it.\" The new song is 40 BPM faster.",
+    "choices": [
+      {
+        "id": "re_edit",
+        "label": "Re-edit to the new song",
+        "description": "Re-cut every shot to the new BPM. Painful, but right.",
+        "energyCost": 12,
+        "check": { "stat": "cinematicLook", "difficulty": 5 },
+        "success": { "text": "Somehow the new edit is even better. Faster cuts, more energy.", "quality": 6, "rep": 3 },
+        "failure": { "text": "Lip sync is off by half a bar the whole video. Feels like a dubbed movie.", "quality": -6 }
+      },
+      {
+        "id": "speed_ramp",
+        "label": "Speed-ramp everything to match",
+        "description": "Ramp the footage to fake the sync. Works great if you shot slow-mo.",
+        "requiresPerk": ["slowmo", "raw"],
+        "success": { "text": "High frame rate footage ramps perfectly. Nobody can tell. You're a genius.", "quality": 5, "rep": 2 }
+      },
+      {
+        "id": "charge_reedit",
+        "label": "Charge a re-edit fee",
+        "description": "New song, new invoice.",
+        "check": { "stat": "streetCred", "difficulty": 6 },
+        "success": { "text": "\"Aight that's fair, it's a new song.\" Extra bread secured.", "cash": 50, "rep": 1 },
+        "failure": { "text": "\"Bro it's literally the same video.\" Now they're shopping for a new editor.", "rep": -4, "quality": -3 }
+      }
+    ]
+  }
+]

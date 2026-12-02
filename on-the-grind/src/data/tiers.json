@@ -1,0 +1,51 @@
+[
+  {
+    "id": "craigslist",
+    "level": 1,
+    "name": "Craigslist Cam-Op",
+    "minRep": 0,
+    "badge": "📼",
+    "color": "#8b9bb8",
+    "description": "Your portfolio is three skate clips and your cousin's quinceañera. Your 'crew' is you, sometimes your cousin, and a backpack.",
+    "unlocksGigTier": 1,
+    "perks": { "energyDiscount": 0, "payoutBonus": 0, "usedDiscount": 0, "credBonus": 0 },
+    "perkText": ["Tier 1 'Broke Hustle' gigs", "Crew: you. Just you."]
+  },
+  {
+    "id": "hood_legend",
+    "level": 2,
+    "name": "Hood Legend",
+    "minRep": 150,
+    "badge": "🔥",
+    "color": "#f59e0b",
+    "description": "Everybody on the block knows your name. Rappers DM you first. Your cousin is now a semi-reliable PA.",
+    "unlocksGigTier": 2,
+    "perks": { "energyDiscount": 0.1, "payoutBonus": 0.05, "usedDiscount": 0.05, "credBonus": 3 },
+    "perkText": ["Unlocks Tier 2 'Local Buzz' gigs", "Cousin-as-PA: -10% shoot energy", "+5% payouts, +3 street cred", "Pawn shop guy knows you: -5% used gear"]
+  },
+  {
+    "id": "go_to_director",
+    "level": 3,
+    "name": "Go-To Visual Director",
+    "minRep": 500,
+    "badge": "🎬",
+    "color": "#5b8cc4",
+    "description": "When someone in the city needs a visual, your name comes up first. You have a real crew, a real rate card and a real LLC.",
+    "unlocksGigTier": 3,
+    "perks": { "energyDiscount": 0.2, "payoutBonus": 0.12, "usedDiscount": 0.1, "credBonus": 6 },
+    "perkText": ["Unlocks Tier 3 'Industry Radar' gigs", "Real 2-person crew: -20% shoot energy", "+12% payouts, +6 street cred", "Rental house discount: -10% used gear"]
+  },
+  {
+    "id": "label_verified",
+    "level": 4,
+    "name": "Label-Verified Filmmaker",
+    "minRep": 1200,
+    "badge": "💎",
+    "color": "#a78bfa",
+    "description": "Labels call you directly. Your name is in the credits of videos with millions of views. You made it out of the parking lot.",
+    "unlocksGigTier": 3,
+    "perks": { "energyDiscount": 0.3, "payoutBonus": 0.25, "usedDiscount": 0.15, "credBonus": 10 },
+    "perkText": ["BREAKTHROUGH: you're industry now", "Full crew + producer: -30% shoot energy", "+25% payouts, +10 street cred", "Gear sponsorship pricing: -15% used gear"],
+    "breakthrough": true
+  }
+]

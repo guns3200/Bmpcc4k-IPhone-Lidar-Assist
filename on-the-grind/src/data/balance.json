@@ -1,0 +1,107 @@
+{
+  "start": {
+    "cash": 150,
+    "energy": 100,
+    "rep": 0,
+    "portfolio": 0,
+    "gear": ["cam_brick_dslr", "lens_kit_zoom", "sup_plastic_tripod", "sto_offbrand_sd"]
+  },
+  "maxEnergy": 100,
+  "weeklyExpenses": 75,
+  "weeklyRecovery": 40,
+  "idleWeekRecoveryBonus": 25,
+  "burnoutThreshold": 20,
+  "burnoutQualityPenalty": 12,
+  "boardSize": 4,
+  "payoutVariance": 0.15,
+  "repToCredDivisor": 50,
+  "repCredCap": 20,
+  "difficultyByTier": [1, 2.4, 5.2],
+  "cashScaleByTier": [1, 3, 10],
+  "quality": {
+    "base": 30,
+    "rigWeight": 40,
+    "ratioCap": 1.2,
+    "variance": 8,
+    "portfolioBonusDivisor": 40,
+    "portfolioBonusCap": 6
+  },
+  "gradeThresholds": { "S": 88, "A": 75, "B": 60, "C": 42 },
+  "gradeMultipliers": {
+    "S": { "payout": 1.35, "rep": 2.0, "portfolio": 2.0 },
+    "A": { "payout": 1.15, "rep": 1.4, "portfolio": 1.4 },
+    "B": { "payout": 1.0, "rep": 1.0, "portfolio": 1.0 },
+    "C": { "payout": 0.8, "rep": 0.4, "portfolio": 0.5 },
+    "F": { "payout": 0.5, "rep": -0.5, "portfolio": 0.0 }
+  },
+  "check": { "base": 0.25, "scale": 0.6, "min": 0.05, "max": 0.95 },
+  "condition": {
+    "floorFactor": 0.4,
+    "brokenThreshold": 10,
+    "baseWear": 4,
+    "repairCostFactor": 0.3,
+    "sellFactor": 0.35
+  },
+  "usedStartCondition": 65,
+  "postEventChance": 0.55,
+  "defaultPostEvent": "post_standard",
+  "approaches": [
+    {
+      "id": "run_and_gun",
+      "label": "Run & Gun",
+      "description": "No shot list, no scout, just vibes. Saves energy, costs quality, beats up your gear.",
+      "energyMult": 0.7,
+      "quality": -8,
+      "wearMult": 1.4,
+      "checkBonus": -0.05
+    },
+    {
+      "id": "standard",
+      "label": "Standard Prep",
+      "description": "Charge batteries, format cards, text the artist the call time twice.",
+      "energyMult": 1.0,
+      "quality": 0,
+      "wearMult": 1.0,
+      "checkBonus": 0
+    },
+    {
+      "id": "overprepare",
+      "label": "Overprepare",
+      "description": "Location scout, shot list, storyboard, backup everything. Costs a lot of energy, pays off on set.",
+      "energyMult": 1.35,
+      "quality": 8,
+      "wearMult": 0.85,
+      "checkBonus": 0.1
+    }
+  ],
+  "restOptions": [
+    {
+      "id": "nap",
+      "label": "Power nap in the car",
+      "description": "20 minutes reclined in the driver's seat with a hoodie over your face.",
+      "energy": 10,
+      "cost": 0
+    },
+    {
+      "id": "real_meal",
+      "label": "Eat an actual vegetable",
+      "description": "A real meal that isn't from a gas station. Your body is confused but grateful.",
+      "energy": 18,
+      "cost": 20
+    },
+    {
+      "id": "day_off",
+      "label": "Full day off (phone on DND)",
+      "description": "No DMs, no edits, no 'quick favors'. Just sleep and a movie you didn't shoot.",
+      "energy": 30,
+      "cost": 0
+    },
+    {
+      "id": "massage",
+      "label": "Deep-tissue massage",
+      "description": "Undo the damage of holding a gimbal with your forearms for 6 hours.",
+      "energy": 35,
+      "cost": 80
+    }
+  ]
+}
