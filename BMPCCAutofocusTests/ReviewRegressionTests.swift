@@ -144,8 +144,8 @@ final class CalibrationStorageTests: XCTestCase {
         withDefaults { defaults in
             var lib = ProfileLibrary()
             lib.updateActive(subject: "face") { $0 = Test03.savedMap() }
-            ProfileStore.save(lib, defaults: defaults)
-            let back = ProfileStore.load(defaults: defaults)
+            ProfileLibrary.save(lib, defaults: defaults)
+            let back = ProfileLibrary.load(defaults: defaults)
             XCTAssertEqual(back, lib)
             let map = back.active.map(for: "face")
             XCTAssertEqual(map.points.count, 5)
@@ -163,11 +163,11 @@ final class CalibrationStorageTests: XCTestCase {
         withDefaults { defaults in
             var lib = ProfileLibrary()
             lib.updateActive(subject: "face") { $0 = Test03.savedMap() }
-            ProfileStore.save(lib, defaults: defaults)
-            var loaded = ProfileStore.load(defaults: defaults)
+            ProfileLibrary.save(lib, defaults: defaults)
+            var loaded = ProfileLibrary.load(defaults: defaults)
             for _ in 0..<3 { _ = loaded.active.map(for: "face").consistent.focus(forDistance: 1.0) }
-            ProfileStore.save(loaded, defaults: defaults)
-            loaded = ProfileStore.load(defaults: defaults)
+            ProfileLibrary.save(loaded, defaults: defaults)
+            loaded = ProfileLibrary.load(defaults: defaults)
             XCTAssertEqual(loaded.active.map(for: "face").points.count, 5)
             XCTAssertEqual(loaded, lib)
         }
