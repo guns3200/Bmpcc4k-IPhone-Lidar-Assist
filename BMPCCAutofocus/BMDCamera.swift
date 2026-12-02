@@ -32,6 +32,17 @@ final class BMDCamera: NSObject, ObservableObject {
     private(set) var writeRoundTrips: [Double] = []
     private(set) var writesSent = 0
     private var writeStartedUptime: TimeInterval = 0
+    /// What really went over the air, kept apart from what the app asked for (a queued value can be replaced
+    /// by a newer one before it is written): the newest focus packet written to the camera, when (system
+    /// uptime, 0 = none yet), and its acknowledgement round trip once the camera confirms it (nil while in flight).
+    private(set) var lastWrittenFocus: Double?
+    private(set) var lastWrittenAt: TimeInterval = 0
+    private(set) var lastWriteAck: Double?
+    /// When the camera's own lens reports last changed (system uptime, 0 = never). These reports are the only
+    /// lens feedback there is: the focus value (not sent for every lens) and the lens distance text, which the
+    /// Sigma on the Metabones sends in coarse steps.
+    private(set) var reportedFocusChangedAt: TimeInterval = 0
+    private(set) var lensDistanceChangedAt: TimeInterval = 0
 
     private lazy var central = CBCentralManager(delegate: self, queue: .main)
     private var known: [UUID: CBPeripheral] = [:]
@@ -111,6 +122,11 @@ final class BMDCamera: NSObject, ObservableObject {
         reportedLensDistance = nil
         pendingFocus = nil
         writeInFlight = false
+        lastWrittenFocus = nil
+        lastWrittenAt = 0
+        lastWriteAck = nil
+        reportedFocusChangedAt = 0
+        lensDistanceChangedAt = 0
     }
 
     // MARK: - Focus
@@ -129,6 +145,9 @@ final class BMDCamera: NSObject, ObservableObject {
         writeStarted = Date()
         writeStartedUptime = ProcessInfo.processInfo.systemUptime
         writesSent += 1
+        lastWrittenFocus = v
+        lastWrittenAt = writeStartedUptime
+        lastWriteAck = nil
         p.writeValue(BMDProtocol.focusPacket(v), for: c, type: .withResponse)
     }
 }
@@ -201,18 +220,27 @@ extension BMDCamera: CBPeripheralDelegate {
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard characteristic.uuid == Self.incomingControl, let data = characteristic.value else { return }
-        if let focus = BMDProtocol.focusValue(in: data) { reportedFocus = focus }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let focus = BMDProtocol.focusValue(in: data) {
+            if focus != reportedFocus { reportedFocusChangedAt = now }
+            reportedFocus = focus
+        }
         if let mm = BMDProtocol.zoomMM(in: data), mm > 0 { reportedZoomMM = mm }
         if let name = BMDProtocol.lensType(in: data), name != reportedLensType { reportedLensType = name }
-        if let dist = BMDProtocol.lensDistance(in: data), dist != reportedLensDistance { reportedLensDistance = dist }
+        if let dist = BMDProtocol.lensDistance(in: data), dist != reportedLensDistance {
+            reportedLensDistance = dist
+            lensDistanceChangedAt = now
+        }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
         writeInFlight = false
         if let error { lastError = error.localizedDescription }
         if writeStartedUptime > 0 {
-            writeRoundTrips.append(ProcessInfo.processInfo.systemUptime - writeStartedUptime)
+            let roundTrip = ProcessInfo.processInfo.systemUptime - writeStartedUptime
+            writeRoundTrips.append(roundTrip)
             if writeRoundTrips.count > 30 { writeRoundTrips.removeFirst() }
+            if error == nil { lastWriteAck = roundTrip }
         }
         flush()
     }

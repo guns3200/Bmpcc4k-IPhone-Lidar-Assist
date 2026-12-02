@@ -454,6 +454,10 @@ struct CalibrationWizard: View {
                 Button("++") { setFocus(focus + 0.02) }
             }
             .buttonStyle(.bordered)
+            // Test 03 (1 Dec): a mark was saved at 1.000 while the lens sat near. The app saves the value set
+            // here; the camera did not report the lens position, so focus set any other way goes unseen.
+            Text("Focus only with these controls. If you turn the lens ring or use the camera's focus button, the app can't see it and saves the wrong value.")
+                .font(.caption).foregroundStyle(.secondary)
             LensReportView(camera: controller.camera)
         }
     }

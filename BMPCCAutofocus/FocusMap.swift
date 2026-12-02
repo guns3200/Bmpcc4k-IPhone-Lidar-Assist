@@ -39,6 +39,55 @@ struct FocusMap: Codable, Equatable {
         points.sort { $0.inverse < $1.inverse }
     }
 
+    // MARK: Marks that cannot be right
+    //
+    // Focus runs 0 = near to 1 = far, so a nearer subject never needs a further focus. A mark that breaks this
+    // against most of the other marks was recorded wrong. Field, Test 03 (1 Dec): the 0.70 m mark was saved at
+    // focus 1.000 (the far end) while the lens itself reported a near distance; the 0.90 m mark is at 0.734.
+    // Autofocus followed it and would have sent the lens towards infinity for anyone nearer than 0.9 m.
+    // A warning existed (`problems()`), but only in Calibrate, and the mark was still used.
+    static let orderDistanceTolerance = 0.03   // marks this close in distance are a retry, not a contradiction
+    static let orderFocusTolerance = 0.01      // smaller focus differences are within measuring noise
+
+    /// True when marks `a` and `b` cannot both be right. Pure.
+    static func contradict(_ a: FocusPoint, _ b: FocusPoint) -> Bool {
+        let near = a.distance < b.distance ? a : b
+        let far = a.distance < b.distance ? b : a
+        guard near.distance < far.distance * (1 - orderDistanceTolerance) else { return false }
+        return near.focus > far.focus + orderFocusTolerance
+    }
+
+    /// Marks that contradict more than half of the other marks (with two marks that contradict, both).
+    var inconsistentIDs: Set<UUID> {
+        let n = points.count
+        guard n >= 2 else { return [] }
+        var out = Set<UUID>()
+        for p in points {
+            let clashes = points.filter { $0.id != p.id && Self.contradict(p, $0) }.count
+            if Double(clashes) > Double(n - 1) / 2 { out.insert(p.id) }
+        }
+        return out
+    }
+
+    /// The marks autofocus can trust: all of them, minus the inconsistent ones. Computed, never saved: the
+    /// stored marks stay exactly as they are until the user redoes or deletes them.
+    var consistent: FocusMap {
+        let bad = inconsistentIDs
+        guard !bad.isEmpty else { return self }
+        var copy = self
+        copy.points.removeAll { bad.contains($0.id) }
+        return copy
+    }
+
+    /// Existing marks that a new mark (`distance`, `focus`) would contradict. A mark within 3 % of the new
+    /// distance is not counted: the new one replaces it.
+    func contradictions(distance: Double, focus: Double) -> [FocusPoint] {
+        guard distance > 0, distance.isFinite, focus.isFinite else { return [] }
+        let probe = FocusPoint(distance: distance, focus: focus)
+        return points.filter { abs($0.distance - distance) / distance >= Self.orderDistanceTolerance
+                               && Self.contradict(probe, $0) }
+    }
+
     mutating func remove(id: UUID) { points.removeAll { $0.id == id } }
     mutating func removeAll() { points.removeAll() }
 

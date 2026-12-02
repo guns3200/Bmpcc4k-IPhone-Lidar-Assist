@@ -1134,4 +1134,53 @@ final class FlightRecorderTests: XCTestCase {
         XCTAssertTrue(lines[3].hasPrefix("0.0500,reading"))
         FlightRecorder.delete(url)
     }
+
+    private func columns(_ line: String) -> [String: String] {
+        let names = FlightRow.header.split(separator: ",").map(String.init)
+        let values = line.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+        XCTAssertEqual(names.count, values.count)
+        return Dictionary(uniqueKeysWithValues: zip(names, values))
+    }
+
+    /// Review of Test 03: what the driver asked for, what really went over Bluetooth and what the lens reported
+    /// are three different things and get their own columns. The lens distance text is kept exactly as sent.
+    func testCommandTransmissionAndLensReportAreSeparateColumns() {
+        let row = FlightRow(t: 0, commanded: 0.8, sent: true, lensDistanceM: 0.178, txFocus: 0.79, txAt: 100.02,
+                            txAckMs: 61.54, lensDistanceRaw: "0.178m", lensDistanceAt: 99.5, status: "x")
+        let c = columns(row.csv)
+        XCTAssertEqual(c["commanded"], "0.80000")
+        XCTAssertEqual(c["sent"], "1")
+        XCTAssertEqual(c["tx_focus"], "0.79000")
+        XCTAssertEqual(c["tx_t_s"], "100.0200")
+        XCTAssertEqual(c["tx_ack_ms"], "61.5")
+        XCTAssertEqual(c["lens_focus"], "")          // never reported (the Sigma on the Metabones): blank, not 0
+        XCTAssertEqual(c["lens_focus_t_s"], "")
+        XCTAssertEqual(c["lens_dist_m"], "0.178")
+        XCTAssertEqual(c["lens_dist_raw"], "\"0.178m\"")
+        XCTAssertEqual(c["lens_dist_t_s"], "99.5000")
+        // A packet still in flight has no acknowledgement yet.
+        XCTAssertEqual(columns(FlightRow(t: 0, txFocus: 0.79, txAt: 1, status: "x").csv)["tx_ack_ms"], "")
+    }
+
+    /// The Bluetooth and lens-report times are written on the log's own clock, like t_s, so the lag from a packet
+    /// to the lens report can be read straight off the file. A report older than the log comes out negative.
+    func testTransmissionAndReportTimesUseTheLogClock() {
+        let rec = FlightRecorder()
+        rec.start(header: ["test"])
+        rec.log(FlightRow(t: 0, rawM: 1.0, status: "a"), at: 100.0)
+        rec.log(FlightRow(t: 0, rawM: 1.0, txFocus: 0.8, txAt: 100.02, lensDistanceRaw: "1.2m",
+                          lensDistanceAt: 99.5, status: "b"), at: 100.05)
+        rec.stop()
+        let url = rec.lastFile!
+        let exp = expectation(description: "flushed")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { exp.fulfill() }
+        wait(for: [exp], timeout: 2)
+        let lines = try! String(contentsOf: url).split(separator: "\n").map(String.init)
+        let c = columns(lines[3])
+        XCTAssertEqual(c["t_s"], "0.0500")
+        XCTAssertEqual(c["tx_t_s"], "0.0200")
+        XCTAssertEqual(c["lens_dist_t_s"], "-0.5000")
+        XCTAssertEqual(c["lens_focus_t_s"], "")
+        FlightRecorder.delete(url)
+    }
 }

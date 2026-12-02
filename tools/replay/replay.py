@@ -68,9 +68,14 @@ class Log:
                              ("commanded", "commanded"), ("lens_focus", "lens_focus"),
                              ("lens_dist_m", "lens_dist_m"), ("bt_ms", "bt_ms"),
                              # raw measurements, logs from 1 Dec 2026 on (absent in older logs: None)
-                             ("face_px", "face_px"), ("yaw", "yaw"), ("faces", "faces"), ("body_m", "body_m")):
+                             ("face_px", "face_px"), ("yaw", "yaw"), ("faces", "faces"), ("body_m", "body_m"),
+                             # what really went over Bluetooth and when the lens reports changed (log clock),
+                             # logs after the review of Test 03 (absent in older logs: None)
+                             ("tx_focus", "tx_focus"), ("tx_t_s", "tx_t"), ("tx_ack_ms", "tx_ack_ms"),
+                             ("lens_focus_t_s", "lens_focus_t"), ("lens_dist_t_s", "lens_dist_t")):
                 row[k] = _num(r.get(k_csv))
             row["check"] = r.get("check", "") or ""
+            row["lens_dist_raw"] = r.get("lens_dist_raw", "") or ""
             for k in ("via_body", "lost", "sent", "af"):
                 row[k] = r.get(k) == "1"
             row["engine"] = r.get("engine", "")

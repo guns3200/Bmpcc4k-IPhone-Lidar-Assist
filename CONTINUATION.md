@@ -13,6 +13,16 @@ a compile.
 **Exact next action:** push this folder to the repo, let the GitHub build run, and paste the first
 error list back. Fix those, then run the "Run unit tests" workflow and then do the physical tests below.
 
+## Latest (1 Dec 2026, night): response to the independent review of Test 03
+
+- Log: `commanded`/`sent` (what the app asked for), `tx_*` (what really went over Bluetooth) and `lens_*` (what
+  the camera reported, incl. the raw lens-distance text) are now separate columns (`FlightRecorder.swift`,
+  `BMDCamera.swift`, `FocusController.logFlight`). `tools/flightlog/analyze.py` prints the lens-report step
+  table and its delay; `tools/align/align.py` lines up camera clip, screen recording and log.
+- Tests: `BMPCCAutofocusTests/ReviewRegressionTests.swift` (mapping, storage, loss, settling, no hunting, modes).
+- Findings and what is still open: `docs/SHALLOW_FOCUS.md` section 22. Not compiled here: the GitHub build and
+  the "Run unit tests" workflow are the compile check.
+
 ## What changed
 
 New files

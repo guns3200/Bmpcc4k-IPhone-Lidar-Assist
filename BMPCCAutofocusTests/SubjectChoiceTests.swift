@@ -116,9 +116,12 @@ final class ShoulderCheckTests: XCTestCase {
     }
 
     func testBandAndBadInputs() {
-        XCTAssertEqual(DepthTracker.shoulderVetoBand, 0.12, accuracy: 1e-12)
-        XCTAssertNil(veto(1.11, faceAtRef: 1.0, bodyAtRef: 1.0, bodyNow: 1.0))
-        XCTAssertNotNil(veto(1.13, faceAtRef: 1.0, bodyAtRef: 1.0, bodyNow: 1.0))
+        // 15 %: Test 03 shoulder noise was about 15 % per reading (the check uses a median of three); the
+        // misreads it must catch were 22-47 % (Test 02).
+        XCTAssertEqual(DepthTracker.shoulderVetoBand, 0.15, accuracy: 1e-12)
+        XCTAssertNil(veto(1.14, faceAtRef: 1.0, bodyAtRef: 1.0, bodyNow: 1.0))
+        XCTAssertNotNil(veto(1.16, faceAtRef: 1.0, bodyAtRef: 1.0, bodyNow: 1.0))
+        XCTAssertNotNil(veto(1.22, faceAtRef: 1.0, bodyAtRef: 1.0, bodyNow: 1.0))   // the smallest Test 02 misread
         XCTAssertNil(veto(.nan, faceAtRef: 1.0, bodyAtRef: 1.0, bodyNow: 1.0))
         XCTAssertNil(veto(1.5, faceAtRef: 0, bodyAtRef: 1.0, bodyNow: 1.0))
         XCTAssertNil(veto(1.5, faceAtRef: 1.0, bodyAtRef: 0, bodyNow: 1.0))
@@ -126,9 +129,67 @@ final class ShoulderCheckTests: XCTestCase {
 
     func testFlightLogCarriesTheRawMeasurements() {
         let row = FlightRow(t: 0, faceWidthPx: 82.5, yaw: 0.61, faces: 2, bodyM: 1.234, check: "veto", status: "x")
-        XCTAssertTrue(row.csv.contains(",82.5,0.610,2,1.234,veto,\"x\""))
+        // The Bluetooth and lens-report columns (added after the review of Test 03) sit between check and status.
+        XCTAssertTrue(row.csv.contains(",82.5,0.610,2,1.234,veto,,,,,,,\"x\""))
         XCTAssertEqual(row.csv.split(separator: ",", omittingEmptySubsequences: false).count,
                        FlightRow.header.split(separator: ",").count)
-        XCTAssertTrue(FlightRow.header.hasSuffix(",face_px,yaw,faces,body_m,check,status"))
+        XCTAssertTrue(FlightRow.header.hasSuffix(",face_px,yaw,faces,body_m,check,"
+                                                 + "tx_focus,tx_t_s,tx_ack_ms,lens_focus_t_s,lens_dist_raw,lens_dist_t_s,status"))
+    }
+}
+
+/// Marks that cannot be right (Test 03, 1 Dec: the 0.70 m mark was saved at focus 1.000, the far end, while the
+/// 0.90 m mark is at 0.734; focus runs 0 = near to 1 = far).
+final class MarkConsistencyTests: XCTestCase {
+    private func test03Marks() -> FocusMap {
+        var m = FocusMap()
+        for (d, f) in [(0.746, 1.0000), (0.893, 0.7343), (1.219, 0.8240), (1.492, 0.8655), (2.311, 0.9123)] {
+            m.add(distance: d, focus: f)
+        }
+        return m
+    }
+
+    func testTheTest03MarkIsFlaggedAndLeftOutOfTheCurve() {
+        let m = test03Marks()
+        let bad = m.inconsistentIDs
+        XCTAssertEqual(bad.count, 1)
+        XCTAssertEqual(m.points.first(where: { bad.contains($0.id) })?.focus, 1.0)
+        XCTAssertEqual(m.consistent.points.count, 4)
+        XCTAssertEqual(m.points.count, 5)                       // the stored marks are untouched
+        // With the bad mark, 0.80 m asked for focus 0.865 (towards infinity); without it, about 0.70 (near).
+        XCTAssertGreaterThan(m.focus(forDistance: 0.80)!, 0.85)
+        XCTAssertLessThan(m.consistent.focus(forDistance: 0.80)!, 0.72)
+    }
+
+    func testANewMarkThatContradictsIsCaughtBeforeSaving() {
+        var good = test03Marks().consistent
+        XCTAssertEqual(good.contradictions(distance: 0.746, focus: 1.0).count, 4)
+        XCTAssertTrue(good.contradictions(distance: 0.746, focus: 0.68).isEmpty)
+        // Retaking a mark at (almost) the same distance replaces it, so it is not a contradiction.
+        XCTAssertTrue(good.contradictions(distance: 0.90, focus: 0.95).count >= 1)
+        XCTAssertTrue(good.contradictions(distance: 0.895, focus: 0.75).isEmpty)
+        good.add(distance: 0.746, focus: 0.68)
+        XCTAssertTrue(good.inconsistentIDs.isEmpty)
+    }
+
+    func testNoiseIsNotAContradiction() {
+        var m = FocusMap()
+        m.add(distance: 1.00, focus: 0.800); m.add(distance: 1.20, focus: 0.795); m.add(distance: 1.50, focus: 0.86)
+        XCTAssertTrue(m.inconsistentIDs.isEmpty)               // 0.005 apart: within measuring noise
+    }
+
+    func testTwoMarksThatDisagreeAreBothDistrusted() {
+        var m = FocusMap()
+        m.add(distance: 0.7, focus: 1.0); m.add(distance: 0.9, focus: 0.73)
+        XCTAssertEqual(m.inconsistentIDs.count, 2)
+        XCTAssertFalse(m.consistent.isUsable)                  // no autofocus on two marks that can't both be right
+    }
+
+    func testRefusalSaysWhatToDo() {
+        let other = FocusPoint(distance: 0.893, focus: 0.7343, confirmed: 0.90)
+        let text = FocusController.contradictionAdvice(newAt: 0.70, newFocus: 1.0, other: other)
+        XCTAssertTrue(text.contains("0.90 m mark"))
+        XCTAssertTrue(text.contains("nearer subject can't need a further focus"))
+        XCTAssertTrue(text.contains("slider"))
     }
 }

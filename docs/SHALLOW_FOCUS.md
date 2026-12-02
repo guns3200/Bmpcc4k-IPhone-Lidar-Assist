@@ -399,3 +399,85 @@ was found when the girl walked away (57-60 s). `tools/replay` reads them when pr
 
 Unit-tested (`ShoulderCheckTests`); not yet field-tested. Untouched: engine smoothing and prediction,
 driver, Bluetooth, calibration and plans.
+
+## 21. Test 03 (1 Dec, evening): first log with raw measurements; calibration integrity
+
+Log `flight-20261201-191736.csv` (87.5 s, 1749 readings) + screen recording + camera clip, lined up exactly:
+log time = screen time + 3.00 s (on-screen focus matches the logged command, median 0.0003); camera = screen +
+0.07 s (audio). Subject: the boy, 1.06-4.1 m, Sigma at 25 mm, Shallow Focus on; max speed set to 2.85/s by the
+user; battery 15 %.
+
+- **A mark that cannot be right.** Face marks: 0.746 m -> 1.0000 (tape 0.70), 0.893 -> 0.7343, 1.219 -> 0.8240,
+  1.492 -> 0.8655, 2.311 -> 0.9123. With 0 = near and 1 = far, 0.70 m at 1.000 is impossible; the lens's own
+  distance report for that mark (0.088) is nearer than the 0.90 m mark's (0.124), so the lens was near and the
+  app saved the wrong value. The wizard saves the app's slider value; the camera sent no focus position in this
+  session (`lens_focus` empty), so focusing by the lens ring or the camera is invisible to the app. Effect: under
+  0.9 m the curve sent focus towards infinity (0.80 m -> 0.865 instead of about 0.70). The existing warning
+  (`problems()`) was only text in Calibrate. **Fixed:** `FocusMap.contradict`, `inconsistentIDs`, `consistent`,
+  `contradictions`: a mark that contradicts more than half of the others is left out of the live curve
+  (`focusCurve`, derived Body curve, body ratio, solo Body calibration) and shown as "ignored" in Calibrate
+  and on the main screen; stored marks are untouched. `markSharp` refuses a new mark that contradicts an
+  existing one and says why. The wizard says to focus only with the app's controls.
+- **1.1-1.2 m landed behind the subject** (log 37-42 s: face soft, wall vent and pillow behind him sharper;
+  the boy's face size in the camera confirms about 1.05 m against 1.12 m read). Not explained by the bad mark
+  (under 0.3 of the half depth of field there). Either the 0.90/1.20 m marks were also saved off, or the lens
+  lands differently depending on the direction it last moved (the sharpest frame in that stretch, 39.4 s,
+  followed a move towards far; the laptop test showed approaches soft and retreats sharp). Needs a direction
+  test; nothing changed for it.
+- **Shoulder check** fired on 12 readings (49.8 s turning while approaching; 57.9 s a one-frame face glitch;
+  86.4-86.9 s turning at 3 m), all plausible. Shoulder readings of a still child scattered about 15 % while the
+  face held within 4 %, and frames that also read the body took 88 ms instead of 66 ms. **Changed:** median of
+  the last three shoulder readings (`bodyHistory`, `shoulderReading`), a new reading at most every 0.14 s, band
+  12 % -> 15 % (Test 02 misreads were 22-47 %).
+
+## 22. Independent review of Test 03 (1 Dec, night): what it got right, what changed
+
+Inputs: flight-20261201-191736.csv, RPReplay_Final1796177946.mov, A002_08010954_F709.mp4. Alignment redone
+with the new `tools/align/align.py`: log = screen + 3.06 s (40 of 41 focus changes match), camera = screen +
+0.07 s (sound, correlation 0.68), so camera = log - 2.99 s (the hand alignment in section 21 was -2.93 s).
+Camera frames from 64-68 s were not viewed (the child is not fully dressed there).
+
+- **Searching 30 % of the time (review finding 1).** Correct count (518 of 1749 rows), but 464 of those rows
+  were before the boy arrived (log 0-12 s) or after the clips ended (73.5-87.6 s, AF still on), 51 were the
+  boy dropping out of the bottom of the frame as he came close after a fast approach (focus held, as designed), and 30
+  were the operator's face at the edge, correctly refused by the centre rule (section 19). While the boy was in
+  the clips (log 19-72 s): a distance on 99.1 % of rows, Searching 0 %, via body 2.9 %. No change.
+- **Log longer than the videos (finding 2).** The log starts when AF goes on and stops after AF goes off; it is
+  not a sync problem. The hand method (OCR of the on-screen focus readout + sound) is now a script.
+- **Lens feedback (finding 3).** Section 21 said the camera sent no lens position. Wrong: `lens_focus` is
+  empty, but `lens_dist_m` (metadata 12.12) is live lens feedback in 8 coarse steps (0.137 ... 10.389, unit
+  unknown), 44 changes, each about 0.17 s after the app issued a command crossing that step (`analyze.py`).
+  The step edges sit at the same focus values whichever way the lens arrives (within ±0.004), so the
+  "direction/backlash" idea in section 21 is ruled out. **Changed:** the log now keeps three things apart:
+  `commanded` (driver output) and `sent` (queued for Bluetooth on this row; a newer value can replace it),
+  `tx_focus` / `tx_t_s` / `tx_ack_ms` (the packet actually written, when, its acknowledgement), and the camera's
+  reports `lens_focus`, `lens_dist_m`, `lens_dist_raw` (the text exactly as sent) with `lens_focus_t_s` /
+  `lens_dist_t_s` (when each last changed). Times are on the log clock. Earlier columns keep their positions.
+- **Calibration (finding 4).** The first (0.70 m) mark is the bad one; the consistency filter (section 21) leaves
+  it out without deleting it. Direction 0 = near, 1 = far is confirmed by the lens's own report rising with
+  focus. With these marks the curve holds beyond 2.89 m (far mark 2.311 m + 25 %); the still subject at
+  2.7-2.9 m sat at that limit. Add a mark near 4 m. New tests pin all of this (below).
+- **Camera footage (finding 5).** Head crops every 1-2 s, cam 17-63 s: sharp at every sampled moment with phone
+  readings 1.45-2.9 m (sitting far, approaching, retreating, turned at 1.7-2.9 m); soft at every sampled
+  moment with readings 1.14-1.4 m (log 37.4-42.9 and 49.4-51.4), focus behind the face (pillow piping and wall
+  vent behind him sharper), the boy nearly still, prediction idle, command steady; where the reading matched the 1.2 m mark
+  (log 39.4-41.9 s) the lens report sat in the same step as when that mark was saved (0.178). The lens did what it was told; the instruction was wrong for that band. The
+  band is centred on the 1.2 m mark, which is what a 1.2 m mark saved about one half depth of field too far
+  would do; the boy's eye spacing in the camera also suggests the phone read him a few percent far there
+  (uncertain ±4 %). Motion blur only at log 19.9 (arms waving). No hunting while still: far sitting 6.9 s,
+  0 commands; near still 1.5-2.4 s windows, 2-3 small commands, at most one reversal. **No software change:**
+  redo the 0.9 and 1.2 m marks on the person being filmed, with the app's slider, and add one at about 1.05 m.
+
+Tests added (`ReviewRegressionTests.swift`, Test 03 marks and settings, real Swift map/engine/driver; numbers
+from the Python port, which the mirror test keeps equal to the app): the curve never runs backwards from 0.3 to
+8 m and passes through every trusted mark; ends extrapolate 25 % then hold; leaving the bad mark out changes
+nothing from 1.2 m outwards; marks save and load exactly, the ignored one included; a still subject with 2 %
+reading noise gives at most a few commands in 10 s (sim: 2 at 1.2 m, 0 at 2.8 m); a lost subject is held with
+no commands (sim: coasts 0.019 towards near for 1.55 s, then holds; back in focus 0.45 s after being found);
+walking 2.0 -> 1.3 m never steps the wrong way, overshoots at the stop by at most about one half depth of field
+and settles within 2 s (sim: 0.8-1.0 half-DOF, 1.25-1.45 s); every mode keeps its own good marks.
+
+Watch items (simulation only, not seen in footage yet): with 4 % reading noise at 1.2 m the command dithers
+inside ±0.3 half-DOF (about 2 reversals a second); and an abrupt stop leaves focus slightly in front for about a
+second. If footage ever shows either, scale the dead zone to the depth of field at the near end, or reduce the
+Shallow prediction for this lens.

@@ -101,8 +101,8 @@ final class FocusController: ObservableObject {
     /// Body mode on a lens with Face marks but fewer than 2 Body marks: a Body curve worked out from this
     /// lens's Face marks and `bodyRatio`. nil otherwise. Never saved; real Body marks always win.
     var derivedBodyCurve: FocusMap? {
-        guard tracker.subject == .body, !focusMap.isUsable, let r = bodyRatio else { return nil }
-        let face = activeProfile.map(for: "face")
+        guard tracker.subject == .body, !focusMap.consistent.isUsable, let r = bodyRatio else { return nil }
+        let face = activeProfile.map(for: "face").consistent
         guard face.isUsable else { return nil }
         let curve = BodyFromFace.derivedBodyMap(face: face, ratio: r.ratio, offsetM: offsetCm / 100.0)
         return curve.isUsable ? curve : nil
@@ -110,7 +110,33 @@ final class FocusController: ObservableObject {
 
     /// The curve the live loop uses for the current mode: this mode's marks, or the derived Body curve.
     /// Decides whether AF is allowed, the safe focus range, Re-sync and the flight log's marks.
-    var focusCurve: FocusMap { focusMap.isUsable ? focusMap : (derivedBodyCurve ?? focusMap) }
+    var focusCurve: FocusMap {
+        let marks = focusMap.consistent       // a mark that contradicts the others is left out (and flagged)
+        return marks.isUsable ? marks : (derivedBodyCurve ?? marks)
+    }
+
+    /// Marks of the current mode that autofocus is ignoring because they contradict the others.
+    var ignoredMarks: [FocusPoint] {
+        let bad = focusMap.inconsistentIDs
+        return focusMap.points.filter { bad.contains($0.id) }
+    }
+
+    /// One line for the screen when a mark is being ignored; nil otherwise.
+    var ignoredMarkNote: String? {
+        guard let p = ignoredMarks.first else { return nil }
+        let at = p.confirmed ?? p.distance
+        return String(format: "Your %.2f m mark (focus %.3f) doesn't fit your other marks, so autofocus is ignoring it. Mark it again using the slider in the app.", at, p.focus)
+    }
+
+    /// Why a new mark is refused when it contradicts existing marks. Pure, unit-tested.
+    static func contradictionAdvice(newAt: Double, newFocus: Double, other: FocusPoint) -> String {
+        let otherAt = other.confirmed ?? other.distance
+        let nearer = newAt < otherAt
+        return String(format: "Not saved: this doesn't fit your %.2f m mark. A %@ subject can't need a %@ focus (this %.3f, that one %.3f). "
+                      + "If you turned the lens ring or focused with the camera, the app can't see it: focus with the slider here. "
+                      + "If the %.2f m mark is the wrong one, delete it in Calibrate and mark it again.",
+                      otherAt, nearer ? "nearer" : "further", nearer ? "further" : "nearer", newFocus, other.focus, otherAt)
+    }
 
     /// One line for the UI when the Body curve is borrowed from the Face marks; nil otherwise.
     var derivedBodyNote: String? {
@@ -453,6 +479,13 @@ final class FocusController: ObservableObject {
         row.faces = tracker.subject == .face ? m.diag.faces : nil
         row.bodyM = m.diag.bodyM
         row.check = m.diag.check ?? ""
+        // What went over the air and what the camera said back, apart from `commanded` and `sent` above.
+        row.txFocus = camera.lastWrittenFocus
+        row.txAt = camera.lastWrittenAt > 0 ? camera.lastWrittenAt : nil
+        row.txAckMs = camera.lastWriteAck.map { $0 * 1000 }
+        row.lensFocusAt = camera.reportedFocusChangedAt > 0 ? camera.reportedFocusChangedAt : nil
+        row.lensDistanceRaw = camera.reportedLensDistance
+        row.lensDistanceAt = camera.lensDistanceChangedAt > 0 ? camera.lensDistanceChangedAt : nil
         row.status = tracker.status
         flight.log(row, at: m.time)
     }
@@ -487,6 +520,9 @@ final class FocusController: ObservableObject {
         lines.append("shallow: " + shallowText)
         lines.append("closest focus: \(closestText), anchor: \(p.anchorEnabled)")
         let curve = focusCurve
+        for bad in ignoredMarks {
+            lines.append(String(format: "ignored mark (contradicts the others): %.3f m -> %.4f", bad.distance, bad.focus))
+        }
         let range = Self.safeFocusRange(marks: curve, anchorOn: p.anchorEnabled)
         lines.append(String(format: "safe focus range: %.3f-%.3f", range.lowerBound, range.upperBound))
         if let r = bodyRatio {
@@ -502,6 +538,9 @@ final class FocusController: ObservableObject {
         }
         lines.append("marks (\(tracker.subject.rawValue)): " + (marks.isEmpty ? "none" : marks.joined(separator: "; ")))
         lines.append("columns: times in ms on the frame clock; raw_m includes the offset; focus values 0-1")
+        lines.append("focus columns: commanded = driver output; sent = queued for Bluetooth on this row (a newer value can replace it); "
+                     + "tx_focus = packet actually written, tx_t_s = when (log clock), tx_ack_ms = its round trip (blank in flight); "
+                     + "lens_focus, lens_dist_raw/lens_dist_m = what the camera reported, *_t_s = when it last changed")
         return lines
     }
 
@@ -771,6 +810,12 @@ final class FocusController: ObservableObject {
             d = current
         } else {
             return .rejected("No subject found")
+        }
+        // A mark that contradicts the marks already made can't be right (0 = near, 1 = far): say so now,
+        // while the person is still standing there, instead of saving it.
+        if let clash = focusMap.consistent.contradictions(distance: d, focus: focus).first {
+            flight.event(String(format: "mark refused: %.3f m -> %.4f contradicts %.3f m -> %.4f", d, focus, clash.distance, clash.focus), afOn: autofocusOn)
+            return .rejected(Self.contradictionAdvice(newAt: confirmed ?? d, newFocus: focus, other: clash))
         }
         let lens = lensReportedMetres
         library.updateActive(subject: tracker.subject.rawValue) {
@@ -1094,7 +1139,7 @@ final class FocusController: ObservableObject {
     // MARK: - Solo Body calibration (learned from Face)
 
     /// Possible when this lens preset already has a usable Face calibration.
-    var canLearnBodyFromFace: Bool { activeProfile.map(for: "face").isUsable }
+    var canLearnBodyFromFace: Bool { activeProfile.map(for: "face").consistent.isUsable }
 
     /// True when this preset already has Body marks (solo setup then asks: replace them, or add to them).
     var hasBodyMarks: Bool { !activeProfile.map(for: "body").points.isEmpty }
@@ -1115,7 +1160,7 @@ final class FocusController: ObservableObject {
         holdStart = nil
         lastDirectionAt = -100
         var state = BodyLearning()
-        state.targets = Self.learningTargets(for: activeProfile.map(for: "face"))
+        state.targets = Self.learningTargets(for: activeProfile.map(for: "face").consistent)
         state.message = "Mark 1 of 3: stand about \(Self.metres(state.targets[0])) from the camera, facing it."
         bodyLearning = state
         tracker.setLearnFromFace(true)
@@ -1240,7 +1285,7 @@ final class FocusController: ObservableObject {
             let held = now - (holdStart ?? now)
             let rb = learnBody.assess(now: now)
             let rf = beyondFace ? rb : learnFace.assess(now: now)
-            let faceMap = activeProfile.map(for: "face")
+            let faceMap = activeProfile.map(for: "face").consistent   // never build Body marks on a mark that contradicts the rest
             if held < Self.holdSeconds {
                 let left = Int(ceil(Self.holdSeconds - held))
                 state.message = "\(markLabel): right there. Hold still… \(left)"

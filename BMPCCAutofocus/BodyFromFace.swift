@@ -37,7 +37,7 @@ enum BodyFromFace {
         var values: [(r: Double, preset: String)] = []
         var checked = 0
         for p in profiles {
-            let face = p.map(for: "face"), body = p.map(for: "body")
+            let face = p.map(for: "face").consistent, body = p.map(for: "body").consistent
             guard face.isUsable, !body.points.isEmpty else { continue }
             for b in body.points {
                 checked += 1

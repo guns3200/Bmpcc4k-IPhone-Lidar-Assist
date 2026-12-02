@@ -712,6 +712,11 @@ struct BottomBar: View {
                 ForEach(Subject.offered) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
+            if let note = controller.ignoredMarkNote {
+                Text(note)
+                    .font(.caption).foregroundStyle(.orange)
+                    .multilineTextAlignment(.center)
+            }
             // Not needed when Body already works from the Face marks (it is still in the guided calibration).
             if !controller.focusMap.isUsable, controller.derivedBodyCurve == nil, tracker.subject == .body,
                controller.canLearnBodyFromFace {
@@ -959,6 +964,9 @@ struct CalibrationSheet: View {
                         HStack {
                             Text(String(format: "%.2f m", p.distance))
                             if let c = p.confirmed { Text(String(format: "(tape %g m)", c)).font(.footnote).foregroundStyle(.secondary) }
+                            if controller.ignoredMarks.contains(where: { $0.id == p.id }) {
+                                Text("ignored").font(.caption).bold().foregroundStyle(.orange)
+                            }
                             Spacer()
                             VStack(alignment: .trailing, spacing: 0) {
                                 Text(String(format: "focus %.3f", p.focus)).foregroundStyle(.secondary)
@@ -973,6 +981,10 @@ struct CalibrationSheet: View {
                     if let note = controller.derivedBodyNote {
                         Label(note, systemImage: "arrow.triangle.branch")
                             .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if let note = controller.ignoredMarkNote {
+                        Label(note, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote).foregroundStyle(.orange)
                     }
                     ForEach(controller.focusMap.problems(), id: \.self) { problem in
                         Label(problem, systemImage: "exclamationmark.triangle.fill")

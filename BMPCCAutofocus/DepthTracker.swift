@@ -239,8 +239,16 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
     /// During a partial turn: the shoulders' raw distance and the face estimate at the same moment, the
     /// reference for the shoulder check (see `shoulderVeto`). nil until a body has been seen in this turn.
     private var turnBodyRef: (body: Double, face: Double)?
-    /// The most recent shoulder reading of the followed person (raw metres) and when it was taken.
-    private var lastBody: (raw: Double, time: TimeInterval)?
+    /// Recent shoulder readings of the followed person (raw metres) and when they were taken, newest last.
+    /// Test 03 (1 Dec): consecutive shoulder readings of a still child scattered about 15 % while the face held
+    /// within 4 %, so single readings are too noisy to judge a face by; the check uses the median of three.
+    private var bodyHistory: [(raw: Double, time: TimeInterval)] = []
+    private var lastBody: (raw: Double, time: TimeInterval)? { bodyHistory.last }
+    private func rememberBody(_ raw: Double, at time: TimeInterval) {
+        bodyHistory.append((raw, time))
+        if bodyHistory.count > 6 { bodyHistory.removeFirst() }
+        diag.bodyM = raw
+    }
     /// Flight log only: what this frame measured.
     private var diag = TrackerDiag()
     private var learnFromFaceQ = false                // solo Body calibration: also measure the face
@@ -278,9 +286,13 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
     // camera image: 33.5 s read 1.4 m at about 0.95 m, 50.5 s read 2.2 m at about 1.5 m, both while
     // "Following face (turned)". Shoulders are not covered by a hand and do not turn with the head.
     /// The face may read this much further than the shoulders say before the shoulders take over.
-    static let shoulderVetoBand = 0.12
-    /// A shoulder reading older than this is not used; a new one is taken when the last is older than 0.1 s.
-    static let bodyFreshFor: TimeInterval = 0.25
+    /// Test 02 misreads were 22-47 %; Test 03 shoulder noise about 15 % per reading (less as a median of three).
+    static let shoulderVetoBand = 0.15
+    /// Shoulder readings older than this are not used.
+    static let bodyFreshFor: TimeInterval = 0.5
+    /// A new shoulder reading is taken at most this often during a partial turn (every third detection at
+    /// 20 per second). Test 03 measured the cost: 88 ms instead of 66 ms for a frame that also reads the body.
+    static let bodyEvery: TimeInterval = 0.14
 
     /// Pure, so it is unit-tested. Compares CHANGES since the reference moment, not absolute distances, so a
     /// posture or ratio offset that was already there cancels out. `faceAtRef`/`bodyAtRef`: face estimate and
@@ -424,7 +436,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         carryRef = nil
         turnedRef = nil
         turnBodyRef = nil
-        lastBody = nil
+        bodyHistory.removeAll()
         lastBodyAccepted = nil
         if !keepBridge {
             bridgeRatio = nil
@@ -724,8 +736,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         faceCycles += 1
         guard faceCycles % (bridgeRatio == nil ? 2 : 6) == 0 else { return }
         guard let body = nearestBody(frame, anchor: anchor), let bodyD = bodyDistance(body, frame: frame) else { return }
-        lastBody = (Double(bodyD), frame.timestamp)
-        diag.bodyM = Double(bodyD)
+        rememberBody(Double(bodyD), at: frame.timestamp)
         let ratio = faceDistance / Double(bodyD)
         guard ratio > 0.4, ratio < 2.5 else { return }
         bridgeRatio = bridgeRatio.map { 0.8 * $0 + 0.2 * ratio } ?? ratio
@@ -750,8 +761,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         // person), so start the hand-off afresh.
         if !recentFace && !unbroken { carryRef = nil }
         let bodyD = Double(bodyF)
-        lastBody = (bodyD, frame.timestamp)
-        diag.bodyM = bodyD
+        rememberBody(bodyD, at: frame.timestamp)
         var approximate = false
         var estimate: Double
         let torsoNow = body.torsoPx.map(Double.init)
@@ -829,7 +839,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         carryRef = nil
         turnedRef = nil
         turnBodyRef = nil
-        lastBody = nil
+        bodyHistory.removeAll()
         bridgeRatio = nil
         lastFaceDistance = nil
         lastFaceTime = -100
@@ -880,19 +890,19 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         return Outcome(distance: Float(estimate), box: face.rawBox, confidence: trust, state: state)
     }
 
-    /// The shoulders' raw distance for the person whose head is at `head`, at most `bodyFreshFor` old. A new
-    /// body reading is taken only when the last one is older than 0.1 s, so the extra detector runs on at most
-    /// every other frame, and only while a head is partly turned.
+    /// The shoulders' raw distance for the person whose head is at `head`: the median of the last three
+    /// readings no older than `bodyFreshFor` (at least two needed). A new reading is taken at most every
+    /// `bodyEvery`, and only while a head is partly turned (or by the existing face-body learning).
     private func shoulderReading(_ frame: ARFrame, head: CGPoint) -> Double? {
         guard !lidar else { return nil }
         let now = frame.timestamp
-        let stale = lastBody.map { now - $0.time > 0.1 } ?? true
-        if stale, let body = nearestBody(frame, anchor: head), let d = bodyDistance(body, frame: frame) {
-            lastBody = (Double(d), now)
-            diag.bodyM = Double(d)
+        let due = lastBody.map { now - $0.time >= Self.bodyEvery } ?? true
+        if due, let body = nearestBody(frame, anchor: head), let d = bodyDistance(body, frame: frame) {
+            rememberBody(Double(d), at: now)
         }
-        guard let b = lastBody, now - b.time <= Self.bodyFreshFor else { return nil }
-        return b.raw
+        let recent = bodyHistory.filter { now - $0.time <= Self.bodyFreshFor }.map { $0.raw }
+        guard recent.count >= 2 else { return nil }
+        return BodyFromFace.median(Array(recent.suffix(3)))
     }
 
     /// The body that belongs to the face (or head) at `anchor`.
