@@ -688,7 +688,7 @@ struct TopBar: View {
 
     /// Status, errors and warnings on one line (landscape), most important last so it is not cut off.
     private var notesLine: String {
-        [tracker.status, camera.lastError, controller.zoomMismatchNote, controller.warning, controller.rangeNote]
+        [tracker.status, tracker.recognised.map { "looks like \($0)" }, camera.lastError, controller.zoomMismatchNote, controller.warning, controller.rangeNote]
             .compactMap { $0 }.joined(separator: " · ")
     }
     private var hasProblem: Bool {
@@ -1092,7 +1092,8 @@ struct CalibrationSheet: View {
                                         .foregroundStyle(controller.activePersonID == p.id ? Color.accentColor : Color.secondary)
                                         .onTapGesture { controller.selectPerson(p.id) }
                                     TextField("Name", text: Binding(get: { p.name }, set: { controller.renamePerson(p.id, to: $0) }))
-                                    Text(String(format: "%.1f cm", p.widthCm)).font(.footnote).foregroundStyle(.secondary)
+                                    Text(String(format: "%.1f cm · %d face prints", p.widthCm, p.prints?.count ?? 0))
+                                        .font(.footnote).foregroundStyle(.secondary)
                                 }
                             }
                             .onDelete { idx in idx.map { controller.people[$0].id }.forEach(controller.deletePerson) }

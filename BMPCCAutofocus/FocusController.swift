@@ -2,6 +2,7 @@ import Foundation
 import Combine
 import UIKit
 import AVFoundation
+import Vision
 
 /// Turns distance readings into smooth focus commands for the camera.
 ///
@@ -208,6 +209,9 @@ final class FocusController: ObservableObject {
         var id = UUID()
         var name: String
         var widthCm: Double
+        /// Face prints for recognising them (archived Vision feature prints): a few from the selfie, more learned
+        /// while filming them. Optional so lists saved before recognition still load.
+        var prints: [Data]? = nil
     }
     /// The guided scan, one window that moves itself on: selfie (front depth camera) -> name -> done, with an
     /// optional check at a distance. Phones without the front depth camera measure at a distance instead.
@@ -224,9 +228,42 @@ final class FocusController: ObservableObject {
         var done: Bool { phase == .done }
     }
     private var selfieWidths: [(t: TimeInterval, w: Double)] = []
+    private var selfiePrints: [Data] = []
+    private var lastLearnedPrint: TimeInterval = 0
+    static let maxLearnedPrints = 24
+
+    static func archive(_ p: VNFeaturePrintObservation) -> Data? {
+        try? NSKeyedArchiver.archivedData(withRootObject: p, requiringSecureCoding: true)
+    }
+    static func unarchive(_ d: Data) -> VNFeaturePrintObservation? {
+        try? NSKeyedUnarchiver.unarchivedObject(ofClass: VNFeaturePrintObservation.self, from: d)
+    }
+
+    /// Hand the tracker everyone it may recognise (watch only: it shows and logs "looks like", nothing more).
+    private func pushKnownFaces() {
+        tracker.setKnownFaces(people.compactMap { p in
+            let prints = (p.prints ?? []).compactMap(Self.unarchive)
+            return prints.isEmpty ? nil : DepthTracker.KnownFace(id: p.id, name: p.name, prints: prints)
+        })
+    }
+
+    /// Learn the selected person's face from the camera while filming them: only when theirs is the only face in
+    /// view, at most every 3 s, up to `maxLearnedPrints`. These rear-camera prints match filming conditions far
+    /// better than the close-up selfie ones.
+    private func learnFace(_ print: VNFeaturePrintObservation, faces: Int) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard autofocusOn, faces == 1, let id = activePersonID, now - lastLearnedPrint >= 3,
+              let i = people.firstIndex(where: { $0.id == id }), (people[i].prints?.count ?? 0) < Self.maxLearnedPrints,
+              let d = Self.archive(print) else { return }
+        lastLearnedPrint = now
+        people[i].prints = (people[i].prints ?? []) + [d]
+    }
     @Published private(set) var faceScan: FaceScan?
     @Published var people: [ScannedPerson] = FocusController.loadPeople() {
-        didSet { if let d = try? JSONEncoder().encode(people) { UserDefaults.standard.set(d, forKey: "settings.people") } }
+        didSet {
+            if let d = try? JSONEncoder().encode(people) { UserDefaults.standard.set(d, forKey: "settings.people") }
+            pushKnownFaces()
+        }
     }
     @Published private(set) var activePersonID: UUID? =
         UserDefaults.standard.string(forKey: "settings.activePerson").flatMap(UUID.init(uuidString:))
@@ -341,6 +378,8 @@ final class FocusController: ObservableObject {
         library = ProfileStore.load()
         tracker.onMeasurement = { [weak self] m in self?.ingest(m) }
         tracker.onWidthChanged = { [weak self] subject, old, new in self?.widthChanged(subject: subject, from: old, to: new) }
+        tracker.onFacePrint = { [weak self] print, faces in self?.learnFace(print, faces: faces) }
+        pushKnownFaces()
         refreshBodyRatio()
         camera.$reportedZoomMM
             .receive(on: DispatchQueue.main)
@@ -525,6 +564,9 @@ final class FocusController: ObservableObject {
         row.faceWidthPx = m.diag.faceWidthPx
         row.yaw = m.diag.yaw
         row.pitch = m.diag.pitch
+        row.who = m.diag.who
+        row.whoDist = m.diag.whoDist
+        row.whoNext = m.diag.whoNext
         row.faces = tracker.subject == .face ? m.diag.faces : nil
         row.bodyM = m.diag.bodyM
         row.check = m.diag.check ?? ""
@@ -892,6 +934,7 @@ final class FocusController: ObservableObject {
         if tracker.subject != .face { tracker.setSubject(.face) }
         stability.reset()
         selfieWidths = []
+        selfiePrints = []
         var scan = FaceScan(tapeM: tapeM, message: "")
         scan.name = "Person \(people.count + 1)"
         tracker.onSelfieSample = { [weak self] in self?.selfieStep($0) }
@@ -928,6 +971,7 @@ final class FocusController: ObservableObject {
         let now = ProcessInfo.processInfo.systemUptime
         if let x = sample, x.level, (0.22...0.8).contains(x.distanceM) {
             selfieWidths.append((now, x.widthM))
+            if let p = x.print, selfiePrints.count < 6, let d = Self.archive(p) { selfiePrints.append(d) }
             selfieWidths.removeAll { now - $0.t > 6 }
             if s.holdStart == nil {
                 if selfieWidths.filter({ now - $0.t < 1 }).count >= 5 {
@@ -974,7 +1018,7 @@ final class FocusController: ObservableObject {
     func saveScannedPerson(name: String) {
         guard var s = faceScan, let w = s.widthCm else { return }
         let n = name.trimmingCharacters(in: .whitespaces).isEmpty ? s.name : name.trimmingCharacters(in: .whitespaces)
-        let p = ScannedPerson(name: n, widthCm: w)
+        let p = ScannedPerson(name: n, widthCm: w, prints: selfiePrints.isEmpty ? nil : selfiePrints)
         people.append(p)
         selectPerson(p.id)
         s.name = n; s.savedID = p.id; s.phase = .done

@@ -1,4 +1,6 @@
 import XCTest
+import Vision
+import UIKit
 @testable import BMPCCAutofocus
 
 // Regression tests asked for by the independent review of Test 03 (1 Dec 2026): distance mapping across the whole
@@ -144,8 +146,8 @@ final class CalibrationStorageTests: XCTestCase {
         withDefaults { defaults in
             var lib = ProfileLibrary()
             lib.updateActive(subject: "face") { $0 = Test03.savedMap() }
-            ProfileLibrary.save(lib, defaults: defaults)
-            let back = ProfileLibrary.load(defaults: defaults)
+            ProfileStore.save(lib, defaults: defaults)
+            let back = ProfileStore.load(defaults: defaults)
             XCTAssertEqual(back, lib)
             let map = back.active.map(for: "face")
             XCTAssertEqual(map.points.count, 5)
@@ -163,11 +165,11 @@ final class CalibrationStorageTests: XCTestCase {
         withDefaults { defaults in
             var lib = ProfileLibrary()
             lib.updateActive(subject: "face") { $0 = Test03.savedMap() }
-            ProfileLibrary.save(lib, defaults: defaults)
-            var loaded = ProfileLibrary.load(defaults: defaults)
+            ProfileStore.save(lib, defaults: defaults)
+            var loaded = ProfileStore.load(defaults: defaults)
             for _ in 0..<3 { _ = loaded.active.map(for: "face").consistent.focus(forDistance: 1.0) }
-            ProfileLibrary.save(loaded, defaults: defaults)
-            loaded = ProfileLibrary.load(defaults: defaults)
+            ProfileStore.save(loaded, defaults: defaults)
+            loaded = ProfileStore.load(defaults: defaults)
             XCTAssertEqual(loaded.active.map(for: "face").points.count, 5)
             XCTAssertEqual(loaded, lib)
         }
@@ -447,5 +449,34 @@ final class FaceScanTests: XCTestCase {
     func testFaceWidthRangeFitsSmallChildrenAndAdults() {
         XCTAssertTrue(Subject.face.widthRange.contains(10.5))
         XCTAssertTrue(Subject.face.widthRange.contains(16.5))
+    }
+}
+
+final class RecognitionTests: XCTestCase {
+    private func print(of color: UIColor, stripe: UIColor) -> VNFeaturePrintObservation? {
+        let size = CGSize(width: 96, height: 96)
+        let image = UIGraphicsImageRenderer(size: size).image { ctx in
+            color.setFill(); ctx.fill(CGRect(origin: .zero, size: size))
+            stripe.setFill(); ctx.fill(CGRect(x: 30, y: 0, width: 20, height: 96))
+        }
+        let req = VNGenerateImageFeaturePrintRequest()
+        try? VNImageRequestHandler(cgImage: image.cgImage!, options: [:]).perform([req])
+        return req.results?.first as? VNFeaturePrintObservation
+    }
+
+    /// The closest known person wins, and a saved print comes back from storage unchanged.
+    func testClosestKnownPersonAndPrintsSurviveSaving() throws {
+        guard let a = print(of: .white, stripe: .black), let b = print(of: .blue, stripe: .yellow) else {
+            throw XCTSkip("Vision feature prints not available here")
+        }
+        let people = [DepthTracker.KnownFace(id: UUID(), name: "A", prints: [a]),
+                      DepthTracker.KnownFace(id: UUID(), name: "B", prints: [b])]
+        let m = try XCTUnwrap(DepthTracker.closest(a, among: people))
+        XCTAssertEqual(m.person.name, "A")
+        XCTAssertEqual(m.dist, 0, accuracy: 1e-4)
+        XCTAssertGreaterThan(m.next ?? 0, m.dist)
+        let back = try XCTUnwrap(FocusController.unarchive(try XCTUnwrap(FocusController.archive(a))))
+        XCTAssertEqual(try XCTUnwrap(DepthTracker.closest(back, among: people)).person.name, "A")
+        XCTAssertNil(DepthTracker.closest(a, among: []))
     }
 }

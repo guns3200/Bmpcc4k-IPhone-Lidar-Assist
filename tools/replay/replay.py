@@ -73,7 +73,7 @@ class Log:
                              # logs after the review of Test 03 (absent in older logs: None)
                              ("tx_focus", "tx_focus"), ("tx_t_s", "tx_t"), ("tx_ack_ms", "tx_ack_ms"),
                              ("lens_focus_t_s", "lens_focus_t"), ("lens_dist_t_s", "lens_dist_t"),
-                             ("pitch", "pitch")):
+                             ("pitch", "pitch"), ("who_d", "who_d"), ("who_next", "who_next")):
                 row[k] = _num(r.get(k_csv))
             row["check"] = r.get("check", "") or ""
             row["lens_dist_raw"] = r.get("lens_dist_raw", "") or ""

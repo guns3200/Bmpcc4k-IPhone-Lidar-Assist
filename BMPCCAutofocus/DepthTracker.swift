@@ -105,6 +105,9 @@ struct TrackerDiag: Equatable {
     var faceWidthPx: Double? = nil    // width of the followed face box, pixels of the upright image
     var yaw: Double? = nil            // head turn reported by Vision, radians (absolute value)
     var pitch: Double? = nil          // head tilt up/down reported by Vision, radians (signed as Vision gives it)
+    var who: String? = nil            // recognition (watch only): the known person the followed face looks most like
+    var whoDist: Double? = nil        //   its feature-print distance (smaller = more alike)
+    var whoNext: Double? = nil        //   the next known person's distance, when there is one
     var faces = 0                     // faces found in this frame
     var bodyM: Double? = nil          // shoulders' reading of the same person this frame, metres (no mount offset)
     var check: String? = nil          // "veto" when the shoulders overrode a turned face that read too far
@@ -405,6 +408,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         var distanceM: Double      // depth camera to the eyes
         var level: Bool            // looking straight at the phone (small turn and tilt)
         var time: TimeInterval
+        var print: VNFeaturePrintObservation? = nil   // for recognising this person later (every few samples)
     }
     static var selfieSupported: Bool { ARFaceTrackingConfiguration.isSupported }
     var onSelfieSample: ((SelfieSample?) -> Void)?
@@ -416,6 +420,61 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
     static func widthFromSelfie(boxWidthPx: Double, focalPx: Double, distanceM: Double) -> Double? {
         guard boxWidthPx > 20, focalPx > 100, (0.15...1.2).contains(distanceM) else { return nil }
         return distanceM * boxWidthPx / focalPx
+    }
+
+    // MARK: - Recognising known people (stage 1: watch only, never steers focus)
+
+    /// A face's "feature print": Vision's description of how the picture looks, compared by distance. Not a
+    /// face-identity model, so how well it tells family members apart is unproven: stage 1 only shows and logs
+    /// who the followed face looks like, so field logs can show whether it is reliable before it steers anything.
+    static func facePrint(_ buffer: CVPixelBuffer, orientation: CGImagePropertyOrientation, box: CGRect) -> VNFeaturePrintObservation? {
+        let grow = box.insetBy(dx: -box.width * 0.15, dy: -box.height * 0.15)
+        let roi = grow.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard roi.width > 0.02, roi.height > 0.02 else { return nil }
+        let req = VNGenerateImageFeaturePrintRequest()
+        req.regionOfInterest = roi
+        req.imageCropAndScaleOption = .scaleFill
+        try? VNImageRequestHandler(cvPixelBuffer: buffer, orientation: orientation, options: [:]).perform([req])
+        return req.results?.first as? VNFeaturePrintObservation
+    }
+
+    struct KnownFace { var id: UUID; var name: String; var prints: [VNFeaturePrintObservation] }
+    /// The closest known person to a print, and the next closest's distance. Pure apart from Vision's distance.
+    static func closest(_ print: VNFeaturePrintObservation, among people: [KnownFace]) -> (person: KnownFace, dist: Double, next: Double?)? {
+        var scored: [(KnownFace, Double)] = []
+        for p in people {
+            let ds = p.prints.compactMap { other -> Double? in
+                var d: Float = 0
+                return (try? print.computeDistance(&d, to: other)) != nil ? Double(d) : nil
+            }
+            if let m = ds.min() { scored.append((p, m)) }
+        }
+        scored.sort { $0.1 < $1.1 }
+        guard let first = scored.first else { return nil }
+        return (first.0, first.1, scored.count > 1 ? scored[1].1 : nil)
+    }
+
+    private var knownQ: [KnownFace] = []
+    private var lastRecognise: TimeInterval = 0
+    /// Every print taken of the followed face, with how many faces were in view (the controller learns from these).
+    var onFacePrint: ((VNFeaturePrintObservation, Int) -> Void)?
+    @Published private(set) var recognised: String?
+
+    func setKnownFaces(_ people: [KnownFace]) { queue.async { [weak self] in self?.knownQ = people } }
+
+    private func recognise(_ face: Candidate, frame: ARFrame, faces: Int) {
+        guard face.visionBox.width > 0, face.usable, frame.timestamp - lastRecognise >= 1.0 else { return }
+        lastRecognise = frame.timestamp
+        guard let print = Self.facePrint(frame.capturedImage, orientation: face.orient, box: face.visionBox) else { return }
+        var label: String?
+        if let m = Self.closest(print, among: knownQ) {
+            diag.who = m.person.name; diag.whoDist = m.dist; diag.whoNext = m.next
+            label = m.person.name
+        }
+        DispatchQueue.main.async { [weak self] in
+            self?.recognised = label
+            self?.onFacePrint?(print, faces)
+        }
     }
 
     func startSelfie() -> Bool {
@@ -448,7 +507,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
             // The same face detector as the tracking, on the front image; its rotation doesn't matter for the
             // box width, so try the four and keep the clearest face.
             let res = frame.camera.imageResolution
-            var best: (conf: Float, widthPx: Double, yaw: Double, pitch: Double)?
+            var best: (conf: Float, widthPx: Double, yaw: Double, pitch: Double, orient: CGImagePropertyOrientation, box: CGRect)?
             for o in [CGImagePropertyOrientation.leftMirrored, .rightMirrored, .upMirrored, .downMirrored] {
                 let req = VNDetectFaceRectanglesRequest()
                 req.revision = VNDetectFaceRectanglesRequestRevision3
@@ -457,13 +516,16 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
                 let sideways = o == .leftMirrored || o == .rightMirrored
                 let w = Double(f.boundingBox.width) * Double(sideways ? res.height : res.width)
                 if best == nil || f.confidence > best!.conf {
-                    best = (f.confidence, w, abs(f.yaw?.doubleValue ?? 0), abs(f.pitch?.doubleValue ?? 0))
+                    best = (f.confidence, w, abs(f.yaw?.doubleValue ?? 0), abs(f.pitch?.doubleValue ?? 0), o, f.boundingBox)
                 }
             }
             let focal = Double(frame.camera.intrinsics[0][0])
             if let b = best, let w = Self.widthFromSelfie(boxWidthPx: b.widthPx, focalPx: focal, distanceM: d) {
                 sample = SelfieSample(widthM: w, distanceM: d, level: b.yaw < 0.25 && b.pitch < 0.3,
                                       time: frame.timestamp)
+                if selfieFrames % 12 == 0 {
+                    sample?.print = Self.facePrint(frame.capturedImage, orientation: b.orient, box: b.box)
+                }
             }
         }
         let out = sample
@@ -725,6 +787,8 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         var yaw = 0.0          // face only: head turn, radians (absolute)
         var pitch = 0.0        // face only: head tilt up/down, radians (as Vision gives it)
         var turn = 0.0         // face only: combined turn in any direction (`headTurn`)
+        var visionBox: CGRect = .zero                        // face only: Vision's box (upright image, origin bottom-left)
+        var orient: CGImagePropertyOrientation = .up         // face only: the orientation it was found in
     }
 
     private func measureDetected(_ frame: ARFrame, reticle: CGRect) -> Outcome {
@@ -738,6 +802,7 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
         if subjectQ == .face {
             diag.faces = candidates.count
             if let b = best { diag.faceWidthPx = Double(b.sizePx); diag.yaw = b.yaw; diag.pitch = b.pitch }
+            if let b = best { recognise(b, frame: frame, faces: candidates.count) }
         }
         let title = subjectQ.title.lowercased()
 
@@ -1114,6 +1179,8 @@ final class DepthTracker: NSObject, ObservableObject, ARSessionDelegate {
                 c.yaw = yaw
                 c.pitch = pitch
                 c.turn = turn
+                c.visionBox = face.boundingBox
+                c.orient = imageOrientation
                 c.usable = turn < 0.45
                 c.confidence = Double(face.confidence) * sizeFactor(c.sizePx) * (1.0 - 0.6 * min(1.0, turn / 0.45))
                 return c

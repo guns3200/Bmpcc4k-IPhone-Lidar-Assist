@@ -42,9 +42,12 @@ struct FlightRow: Equatable {
     var lensDistanceRaw: String? = nil // lens distance exactly as the camera sent it (metadata 12.12)
     var lensDistanceAt: Double? = nil  // when that text last changed
     var pitch: Double? = nil         // head tilt down/up, radians as Vision gives it (2 Dec: looking down misread)
+    var who: String? = nil           // recognition, watch only: the known person the followed face looks most like
+    var whoDist: Double? = nil       //   its feature-print distance (smaller = more alike)
+    var whoNext: Double? = nil       //   the next known person's distance
     var status = ""                  // tracker status line (or the event text)
 
-    static let header = "t_s,kind,detect_ms,handoff_ms,raw_m,conf,via_body,lost,engine,smoothed_m,target_m,speed_mps,tau_s,map_focus,commanded,sent,af,lens_focus,lens_dist_m,bt_ms,face_px,yaw,faces,body_m,check,tx_focus,tx_t_s,tx_ack_ms,lens_focus_t_s,lens_dist_raw,lens_dist_t_s,pitch,status"
+    static let header = "t_s,kind,detect_ms,handoff_ms,raw_m,conf,via_body,lost,engine,smoothed_m,target_m,speed_mps,tau_s,map_focus,commanded,sent,af,lens_focus,lens_dist_m,bt_ms,face_px,yaw,faces,body_m,check,tx_focus,tx_t_s,tx_ack_ms,lens_focus_t_s,lens_dist_raw,lens_dist_t_s,pitch,who,who_d,who_next,status"
 
     var csv: String {
         func n(_ v: Double?, _ digits: Int) -> String {
@@ -88,6 +91,9 @@ struct FlightRow: Equatable {
         c.append(lensDistanceRaw.map(FlightRow.quote) ?? "")
         c.append(n(lensDistanceAt, 4))
         c.append(n(pitch, 3))
+        c.append(who.map(FlightRow.quote) ?? "")
+        c.append(n(whoDist, 3))
+        c.append(n(whoNext, 3))
         c.append(FlightRow.quote(status))
         return c.joined(separator: ",")
     }

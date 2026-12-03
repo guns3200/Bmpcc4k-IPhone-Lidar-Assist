@@ -522,3 +522,14 @@ reads exactly that (`measuredWidth`, ratio limited to 0.6-1.6). Tests: `TapeDist
   distance) that offers the distance value if the two differ by more than 4 %. Phones without the front depth camera
   fall back to the taped-distance scan. Unverified on the phone: the close-range selfie may read a few % differently
   from filming distance; the optional check is there to measure that.
+
+## 25. Recognising people, stage 1: watch only (2 Dec evening)
+
+Asked for: stay on the right person when several faces are in view. Apple's Vision has no face-identity request, so
+this uses Vision feature prints of the face crop (`DepthTracker.facePrint`, `closest`). That is a general image
+description, not a face-ID model, so whether it tells family members apart at filming distance is unproven.
+**Stage 1 never steers focus or face choice.** It shows "looks like <name>" on the status line and logs
+`who`, `who_d` (distance, smaller = more alike) and `who_next` (the next person's distance) once a second.
+Prints come from the selfie scan (up to 6) and are learned while filming the selected person (only when theirs is
+the only face in view, every 3 s, up to 24). Stage 2, letting it pick whom to follow, waits for logs showing
+`who` right and the gap to `who_next` clear.
