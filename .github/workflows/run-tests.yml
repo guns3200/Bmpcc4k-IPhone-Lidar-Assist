@@ -6,7 +6,7 @@ on:
 
 jobs:
   test:
-    runs-on: macos-latest
+    runs-on: macos-15-intel   # Apple-silicon runners over capacity (2 Dec 2026)
     steps:
       - uses: actions/checkout@v4
 
